@@ -1,6 +1,6 @@
 # Linting and CI Rules for Zod
 
-Checked against Zod 4.6.7, ESLint 10.14.0 with typescript-eslint 8.72.1, and madge 8.0.0. The knip and ts-prune commands were not run.
+Checked against Zod 4.6.7, ESLint 10.14.0 with typescript-eslint 8.72.1, and madge 8.0.0. The knip command was not run.
 
 ## Contents
 
@@ -29,19 +29,19 @@ const zodRules = [
   {
     // parse() throws; JSON.parse, Date.parse and URL.parse are not Zod
     selector: "CallExpression[callee.property.name='parse']:not([callee.object.name=/^(JSON|Date|URL)$/])",
-    message: "Use safeParse() instead of parse(). parse() throws on invalid input. See: rules/parse-use-safeParse.md",
+    message: "Use safeParse() instead of parse(). parse() throws on invalid input. See: https://github.com/anivar/zod-skill/blob/main/rules/parse-use-safeParse.md",
   },
   {
     selector: "Property[key.name='reportInput'][value.value=true]",
-    message: "reportInput: true leaks sensitive data. Use: reportInput: process.env.NODE_ENV === 'development'. See: rules/error-input-security.md",
+    message: "reportInput: true leaks sensitive data. Use: reportInput: process.env.NODE_ENV === 'development'. See: https://github.com/anivar/zod-skill/blob/main/rules/error-input-security.md",
   },
   {
     selector: "CallExpression[callee.property.name='nativeEnum']",
-    message: "z.nativeEnum() is deprecated. Use z.enum(YourTSEnum). See: rules/migrate-native-enum.md",
+    message: "z.nativeEnum() is deprecated. Use z.enum(YourTSEnum). See: https://github.com/anivar/zod-skill/blob/main/rules/migrate-native-enum.md",
   },
   {
     selector: "CallExpression[callee.property.name='email'][callee.object.callee.property.name='string']",
-    message: "Use z.email() instead of z.string().email(). See: rules/migrate-string-formats.md",
+    message: "Use z.email() instead of z.string().email(). See: https://github.com/anivar/zod-skill/blob/main/rules/migrate-string-formats.md",
   },
 ]
 
@@ -113,8 +113,11 @@ jobs:
   schema-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Pin actions by commit sha; the comment names the release
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - run: npm ci
       - run: npx tsx scripts/export-schemas.ts
       - name: Check for schema drift
@@ -155,13 +158,7 @@ knip detects unused exports including schemas. Configure in `knip.json`:
 }
 ```
 
-### With ts-prune
-
-```bash
-npx ts-prune | grep -i schema
-```
-
-Shows exported symbols with no imports. Review and remove dead schemas.
+ts-prune is deprecated and its README points to knip; use knip.
 
 ## Circular Dependency Detection
 
@@ -192,7 +189,7 @@ Include remediation instructions in ESLint messages so developers know exactly w
 ```js
 {
   selector: "CallExpression[callee.property.name='parse']:not([callee.object.name=/^(JSON|Date|URL)$/])",
-  message: "Use safeParse() instead of parse().\n\nparse() throws ZodError on invalid input.\nsafeParse() returns { success, data | error }.\n\nReplace:\n  schema.parse(data)\nWith:\n  const result = schema.safeParse(data)\n  if (!result.success) { /* handle error */ }\n\nSee: rules/parse-use-safeParse.md",
+  message: "Use safeParse() instead of parse().\n\nparse() throws ZodError on invalid input.\nsafeParse() returns { success, data | error }.\n\nReplace:\n  schema.parse(data)\nWith:\n  const result = schema.safeParse(data)\n  if (!result.success) { /* handle error */ }\n\nSee: https://github.com/anivar/zod-skill/blob/main/rules/parse-use-safeParse.md",
 }
 ```
 
@@ -202,5 +199,5 @@ Include remediation instructions in ESLint messages so developers know exactly w
 |------|----------------|------|
 | ESLint `no-restricted-syntax` | Banned API usage (parse, reportInput, nativeEnum) | On save / pre-commit |
 | Schema snapshot CI | Unintended schema changes | On pull request |
-| knip / ts-prune | Unused schemas | On pull request / periodic |
+| knip | Unused schemas | On pull request / periodic |
 | madge | Circular schema dependencies | On pull request |

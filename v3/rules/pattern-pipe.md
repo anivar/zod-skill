@@ -31,17 +31,16 @@ const PortNumber = z.string().transform((val) => {
 // GOOD: staged parsing with pipe
 const PortNumber = z
   .string()
-  .pipe(z.coerce.number()) // stage 1: string → number
-  .pipe(z.number().int().min(1).max(65535)) // stage 2: validate the range
+  .regex(/^\d+$/, "Port must be digits") // stage 1: decimal digits only
+  .transform(Number) // stage 2: string → number
+  .pipe(z.number().int().min(1).max(65535)) // stage 3: validate the range
 
 PortNumber.parse("8080") // 8080
 PortNumber.safeParse("abc").success // false: stage 1 fails
-PortNumber.safeParse("99999").success // false: stage 2 fails
-
-// Decimal digits only: check the string first
-const StrictPort = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(65535))
+PortNumber.safeParse("0x50").success // false: stage 1 fails
+PortNumber.safeParse("99999").success // false: stage 3 fails
 ```
 
 ## Why
 
-`z.coerce.number()` accepts whatever `Number()` accepts, so `"0x50"` becomes 80 and `" 80 "` becomes 80 (V18); the regex stage removes those when only decimal digits are valid. `z.number().int()` is the Zod 3 integer check. After a move to `zod/v4`, `z.int()` and `z.regexes.integer` replace the two.
+Check the string before converting it: `z.coerce.number()` accepts whatever `Number()` accepts, so `"0x50"` becomes 80 and `" 80 "` becomes 80 (V18). Use `.pipe(z.coerce.number())` only when those inputs are acceptable. `z.number().int()` is the Zod 3 integer check. After a move to `zod/v4`, `z.int()` and `z.regexes.integer` replace the two.

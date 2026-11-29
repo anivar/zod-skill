@@ -1,6 +1,6 @@
 ---
 title: "A Yes or No Is safeParse().success (Zod 3)"
-impact: MEDIUM
+impact: HIGH
 description: Zod 3 has no .validate(). Read .safeParse(x).success for a boolean, and use the parsed value from .data when you need it.
 tags: parsing, validate, safeParse, zod3
 ---

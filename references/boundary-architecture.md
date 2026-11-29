@@ -271,15 +271,22 @@ const UserRow = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string(),
-  created_at: z.coerce.date(),
+  // node-postgres returns a Date for timestamp columns; a NULL column fails here instead of
+  // turning into a date. A driver that returns text needs z.iso.datetime({ offset: true }).
+  created_at: z.date(),
 })
 
+// The client resolves to a result object; parse the part you read, not the whole result as one row.
+const UserQueryResult = z.object({ rows: z.array(UserRow) })
+
 async function getUserById(id: string) {
-  const row = await db.query("SELECT * FROM users WHERE id = $1", [id])
   // Validate if using raw SQL or untyped ORM
-  return UserRow.parse(row)
+  const { rows } = UserQueryResult.parse(await db.query("SELECT * FROM users WHERE id = $1", [id]))
+  return rows[0] ?? null
 }
 ```
+
+Avoid `z.coerce.date()` on database rows: it runs `new Date(value)`, so a `NULL` column becomes 1970-01-01 and passes.
 
 If you use a fully typed ORM like Prisma or Drizzle that generates types from your schema, additional Zod parsing of DB results is usually unnecessary.
 

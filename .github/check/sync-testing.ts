@@ -25,6 +25,7 @@ if (!existsSync(join(TARGET, "SKILL.md"))) {
 const relink = (text: string) =>
   text
     .replaceAll("](testing-api.md)", "](references/api-reference.md)")
+    .replaceAll("](testing.md#", "](../SKILL.md#")
     .replaceAll("](testing-anti-patterns.md)", "](references/anti-patterns.md)")
     .replaceAll("[testing-anti-patterns.md]", "[references/anti-patterns.md]")
     .replace(

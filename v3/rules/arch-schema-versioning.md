@@ -1,7 +1,7 @@
 ---
 title: "Evolve Schemas Without Breaking Consumers (Zod 3)"
-impact: MEDIUM
-description: Use additive changes for non-breaking evolution in Zod 3 too. New fields use .optional(); never remove a required field without a major version bump.
+impact: HIGH
+description: In Zod 3 too, decide whether a schema parses input or describes output before calling a change safe. Additive changes are safe for input, and a new union member or a loosened bound breaks output readers.
 tags: architecture, versioning, compatibility, zod3
 ---
 
@@ -49,18 +49,20 @@ type UserV2 = z.infer<typeof UserV2>
 
 ## Decision Table: Schema Changes
 
-| Change | Breaking? | Safe Approach |
-|--------|-----------|---------------|
-| Add optional field | No | `.optional()` — old data still parses |
-| Add required field | **Yes** | Make optional first, require in the next major |
-| Remove field | **Yes** | Deprecate first, remove in the next major |
-| Tighten constraint | **Yes** | Previously valid data now fails |
-| Loosen constraint | No | Existing data still valid |
-| Rename field | **Yes** | Add the new name as optional, keep the old, migrate |
-| Change type | **Yes** | New field with a new name, deprecate the old |
-| Add union member | No | Existing data still matches |
-| Remove union member | **Yes** | Existing data with that value fails |
+Whether a change breaks depends on which way the data flows. An **input** schema parses what callers send you (a request body, a form, a message you consume): it breaks when data that used to pass now fails. An **output** schema describes what you send (a response, an event you publish): it breaks when a consumer meets a shape or value it does not handle.
+
+| Change | Input schema | Output schema | Safe approach |
+|--------|--------------|---------------|---------------|
+| Add optional field | No | No | `.optional()`: old data still parses, readers ignore it |
+| Add required field | **Yes**: old payloads fail | No for readers | Input: optional first, required in the next major |
+| Remove field | No: old payloads still parse, the key is stripped | **Yes**: readers get `undefined` | Deprecate first, remove in the next major |
+| Tighten constraint (e.g., min 1 → min 5) | **Yes**: valid data now fails | No | Input: announce, then tighten in the next major |
+| Loosen constraint (e.g., min 5 → min 1) | No | **Yes**: readers relying on the bound break | Output: treat it as a major change |
+| Rename field | **Yes** | **Yes** | Add the new name, keep the old one, migrate |
+| Change type (e.g., string → number) | **Yes** | **Yes** | New field with a new name, deprecate the old |
+| Add union or enum member | No | **Yes**: an exhaustive `switch` meets a value it has no case for | Output: ship readers that handle unknown values first |
+| Remove union or enum member | **Yes**: data with that value fails | No | Input: deprecate the value first |
 
 ## Why
 
-A schema is a runtime contract, and changing it has the same effect as changing an API. Additive changes are safe; subtractive ones need a coordinated migration. One Zod 3 point to remember here: `.default()` on a new field parses the default value (V9), so a default that fails the field's own checks breaks every old payload at once.
+A schema is a runtime contract, and changing it has the same effect as changing an API. For an input schema, additive changes are safe and subtractive ones need a coordinated migration; for an output schema a new union member or a loosened bound breaks readers (see the table). One Zod 3 point to remember here: `.default()` on a new field parses the default value (V9), so a default that fails the field's own checks breaks every old payload at once.

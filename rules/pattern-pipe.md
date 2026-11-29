@@ -29,14 +29,18 @@ const PortNumber = z.string().transform((val) => {
 // GOOD: staged parsing with pipe
 const PortNumber = z
   .string()
-  .pipe(z.coerce.number()) // stage 1: string → number
-  .pipe(z.int().min(1).max(65535)) // stage 2: validate range
+  .regex(z.regexes.integer, "Port must be digits") // stage 1: decimal digits only
+  .transform(Number) // stage 2: string → number
+  .pipe(z.int().min(1).max(65535)) // stage 3: validate the range
 
 PortNumber.parse("8080") // 8080
 PortNumber.safeParse("abc").success // false: stage 1 fails
-PortNumber.safeParse("99999").success // false: stage 2 fails
+PortNumber.safeParse("0x50").success // false: stage 1 fails
+PortNumber.safeParse("99999").success // false: stage 3 fails
 ```
 
 ## Why
 
-`.pipe()` feeds the output of one schema into another. Each stage produces Zod issues on failure, and each stage's type is inferred. `z.coerce.number()` accepts whatever `Number()` accepts, so `"0x50"` becomes 80, `"1e3"` becomes 1000 and `" 80 "` becomes 80. When only decimal digits are valid, check the string first: `z.string().regex(z.regexes.integer).transform(Number).pipe(z.int().min(1).max(65535))`.
+`.pipe()` feeds the output of one schema into another. Each stage produces Zod issues on failure, and each stage's type is inferred.
+
+Check the string before converting it. `z.coerce.number()` looks like the obvious first stage, but it accepts whatever `Number()` accepts: `"0x50"` becomes 80, `"1e3"` becomes 1000 and `" 80 "` becomes 80. Use `.pipe(z.coerce.number())` only when those inputs are acceptable, for example a value you produced yourself.
