@@ -4,6 +4,28 @@ Notable changes to this skill. The version that matters most in each entry is
 the *upstream* one: a skill about a moving library is only as good as the
 release it was last checked against.
 
+## [2.1.2] — 2026-11-29
+
+Checked against zod 4.6.7 and, for the Zod 3 files, zod 3.25.76, as in 2.1.1.
+
+### Corrected — the skill taught something untrue or weaker than it says
+
+- **`arch-schema-versioning` called every additive change safe.** That holds for an input schema. For an output schema, a new union member or a loosened bound reaches readers that do not handle it, such as an exhaustive `switch`. The decision table has an input column and an output column, and the rule is HIGH in both versions.
+- **`pattern-pipe` showed `z.coerce.number()` as the correct first stage**, then said in its Why that it accepts `"0x50"`, `"1e3"` and `" 80 "`. The Correct example checks the digits first, in both versions.
+- **`references/boundary-architecture.md` parsed a database row with `z.coerce.date()`**, which turns a `NULL` column into 1970-01-01 (measured on 4.6.7), and parsed the whole query result as one row. It parses `{ rows }` and uses `z.date()`.
+- **The testing references tested that a schema accepts its own `fake()` output**, which passes for any schema the generator understands. Generated data is shown as a fixture for consuming code, the seeded property checks that parsing is idempotent, and the error-count test asserts the exact paths instead of `toBeGreaterThanOrEqual(3)`.
+- **`parse-async-required`** said both that the async refinement does not run and that it is not skipped. It says the sync parse throws `$ZodAsyncError` because it cannot wait for the Promise.
+- **`arch-schema-organization`** said the domain never depends on Zod while its example imports `type * as z`. It says the domain has no runtime dependency on Zod.
+
+### Changed
+
+- Categories are ordered by impact: Architecture & Boundaries moves from 8 to 3, Observability from 9 to 6. `parse-validate-boolean` is HIGH. The check now fails when a rule's impact is outside its category's.
+- `references/linter-and-ci.md` pins `actions/checkout` and `actions/setup-node` by sha, its ESLint messages link to the rule pages instead of `rules/*.md` paths a user's repository does not have, and knip replaces the deprecated ts-prune.
+- "Which Zod" covers a lockfile below zod 3.25, which has no `zod/v3` or `zod/v4` subpath.
+- `v3/references/zod-3.md` has a "Testing a Zod 3 schema" section: the calls to swap when the testing references are used on Zod 3.
+- `references/testing-api.md` points to the property-based examples in `references/testing.md` instead of repeating them, and `references/testing.md` imports `* as z` like every other file.
+- The README describes msw-skill as MSW 3 and lists agentic-sdlc.
+
 ## [2.1.1] — 2026-11-22
 
 Frontmatter and navigation only; no rule changes. Checked against zod 4.6.7 and, for the Zod 3 files, zod 3.25.76, as in 2.1.0.

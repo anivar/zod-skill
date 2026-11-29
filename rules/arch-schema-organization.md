@@ -80,4 +80,4 @@ export type User = z.infer<typeof UserResponse>
 
 ## Why
 
-Co-location makes ownership clear: the API route handler and its schemas live in the same directory. When a route changes, the schema changes with it. Domain types are derived via `z.infer` so the domain layer never depends on Zod directly — only on TypeScript types. This keeps parsing at the boundary and business logic free of validation concerns.
+Co-location makes ownership clear: the API route handler and its schemas live in the same directory. When a route changes, the schema changes with it. Domain types are derived via `z.infer`, so the domain layer has no runtime dependency on Zod: its only Zod import is `import type`, which the compiler erases, and it never parses. This keeps parsing at the boundary and business logic free of validation concerns.

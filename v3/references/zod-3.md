@@ -12,6 +12,7 @@ Read this in a file that uses the Zod 3 API (see "Which Zod" in `SKILL.md`). Eve
 - What Zod 3 does not have
 - Error customization in Zod 3
 - The Zod 3 error object
+- Testing a Zod 3 schema
 - What parses differently
 - Moving a file from Zod 3 to Zod 4
 
@@ -139,6 +140,23 @@ if (!result.success) {
 | `invalid_arguments`, `invalid_return_type` | A `z.function()` implementation called with bad arguments, or returning a bad value | `argumentsError`, `returnTypeError` (each a `ZodError`) | The function throws directly |
 | `invalid_intersection_types` | Unmergeable intersection results, e.g. two transforms on one key | | A plain `Error` |
 | `custom` | `.refine()`, `.superRefine()`, a transform's `ctx.addIssue()` | `params` | `custom` |
+
+## Testing a Zod 3 schema
+
+The testing references (`references/testing.md`, `testing-api.md`, `testing-anti-patterns.md`) are written in Zod 4. Their patterns hold for Zod 3: assert on `safeParse()` results, test both sides of each boundary, assert on issue `code` and `path` rather than default messages. Swap these calls:
+
+| In the testing references (Zod 4) | In a Zod 3 test |
+|------|------|
+| `z.flattenError(result.error)` | `result.error.flatten()` (V6) |
+| `z.treeifyError(result.error)` | `result.error.format()`, whose shape is an `_errors` array per key |
+| `z.prettifyError(result.error)` | None; assert on `result.error.issues` |
+| Issue codes `invalid_format`, `invalid_value` | `invalid_string`, `invalid_enum_value` or `invalid_literal` (table above) |
+| `issue.input` | Absent: Zod 3 does not report the input value |
+| `z.email()`, `z.int()` in a fixture schema | `z.string().email()`, `z.number().int()` |
+| `zod-schema-faker/v4` | The package root `zod-schema-faker`, the library's Zod 3 entry |
+| `z.toJSONSchema(schema)` in a snapshot test | `zodToJsonSchema(schema)` from `zod-to-json-schema` |
+
+A message assertion depends on precedence, which Zod 3 orders the other way round: an error map passed to `.safeParse()` beats the schema's own message (V5). Set messages in one place before asserting on them.
 
 ## What parses differently
 

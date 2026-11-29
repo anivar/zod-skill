@@ -219,7 +219,7 @@ npm install -D zod-schema-faker @faker-js/faker randexp
 ```typescript
 import { faker } from "@faker-js/faker"
 import { fake, setFaker } from "zod-schema-faker/v4"
-import { z } from "zod"
+import * as z from "zod"
 
 setFaker(faker) // call once in test setup (beforeAll or setupFiles)
 
@@ -228,12 +228,18 @@ const UserSchema = z.object({
   email: z.email(),
   age: z.number().min(0).max(150),
 })
+type User = z.infer<typeof UserSchema>
 
-it("schema accepts generated data", () => {
-  const mockUser = fake(UserSchema)
-  expect(UserSchema.safeParse(mockUser).success).toBe(true)
+const canBuyAlcohol = (user: User) => user.age >= 21
+
+// fake() fills the fields the test does not care about; the test sets the one it does
+it("refuses a 20-year-old", () => {
+  const user: User = { ...UserSchema.parse(fake(UserSchema)), age: 20 }
+  expect(canBuyAlcohol(user)).toBe(false)
 })
 ```
+
+A test that a schema accepts its own `fake()` output checks the generator, not the schema: it passes for any schema the generator understands. Test the schema with hand-written values at its edges (above), and use generated data as fixtures for the code that consumes it.
 
 ### Seeding for Deterministic Tests
 
@@ -361,17 +367,19 @@ it("any integer age outside 0..150 is rejected", () => {
 })
 ```
 
-To check that a schema accepts its own generated data, let fast-check choose the faker's seed. A failure then
-reports a seed that reproduces the data; it does not shrink.
+When a property runs over `fake()` output, let fast-check choose the faker's seed. A failure then reports a
+seed that reproduces the data; it does not shrink. State a relation the schema must keep, such as parsing its
+own output again giving the same value, which fails when a transform is not idempotent.
 
 ```typescript
 import { fake, seed } from "zod-schema-faker/v4"
 
-it("schema accepts its own generated data", () => {
+it("parsing a parsed user again changes nothing", () => {
   fc.assert(
     fc.property(fc.integer({ min: 0, max: 2 ** 31 - 1 }), (s) => {
       seed(s)
-      expect(UserSchema.safeParse(fake(UserSchema)).success).toBe(true)
+      const once = UserSchema.parse(fake(UserSchema))
+      expect(UserSchema.parse(once)).toEqual(once)
     }),
     { numRuns: 200 },
   )

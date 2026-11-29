@@ -3,7 +3,7 @@
 # Zod: compiled rules
 
 Every rule in `rules/`, expanded, for agents that read one file. Source: `SKILL.md` and `rules/*.md`.
-Baseline: zod ^4.6.0, checked against zod 4.6.7. Skill version 2.1.1.
+Baseline: zod ^4.6.0, checked against zod 4.6.7. Skill version 2.1.2.
 Zod 3 projects: zod ^3.25.0, checked against zod 3.25.76; the Zod 3 forms are in `v3/AGENTS.md`.
 
 ## Abstract
@@ -21,6 +21,7 @@ Decide per file, before writing a schema. The import specifier wins; the install
 | `from "zod"`, and the lockfile resolves `zod` to 4.x | Zod 4 |
 | `from "zod"`, and the lockfile resolves `zod` to 3.x | Zod 3 |
 | No lockfile: the `zod` range in `package.json` (`^3.25.0` is Zod 3, `^4.0.0` is Zod 4) | By range |
+| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. Upgrading to `^3.25.0` stays on Zod 3 and adds `zod/v4` for a file-by-file migration |
 | Nothing resolvable | Say so, default to Zod 4 (npm `latest`), and name the assumption in the change |
 
 Both package lines carry both APIs. `zod@3.25.x` exports Zod 4 at `zod/v4` and `zod/v4-mini`; `zod@4.x` exports Zod 3 at `zod/v3`; zod.dev/v4/versioning says the subpaths stay available. A library that accepts either declares `"zod": "^3.25.0 || ^4.0.0"` (zod.dev/v4/versioning) and follows zod.dev/library-authors.
@@ -29,19 +30,19 @@ A Zod 4 file takes `rules/` and `references/` as written. For a Zod 3 file, read
 
 ## Table of Contents
 
-1. [Parsing & Type Safety](#1-parsing--type-safety) — CRITICAL
-2. [Schema Design](#2-schema-design) — CRITICAL
-3. [Refinements & Transforms](#3-refinements--transforms) — HIGH
-4. [Error Handling](#4-error-handling) — HIGH
-5. [Performance & Composition](#5-performance--composition) — MEDIUM
-6. [v4 Migration](#6-v4-migration) — MEDIUM
-7. [Advanced Patterns](#7-advanced-patterns) — MEDIUM
-8. [Architecture & Boundaries](#8-architecture--boundaries) — CRITICAL/HIGH
-9. [Observability](#9-observability) — HIGH/MEDIUM
+1. [Parsing & Type Safety](#1-parsing--type-safety) — CRITICAL/HIGH
+2. [Schema Design](#2-schema-design) — CRITICAL/HIGH
+3. [Architecture & Boundaries](#3-architecture--boundaries) — CRITICAL/HIGH
+4. [Refinements & Transforms](#4-refinements--transforms) — HIGH
+5. [Error Handling](#5-error-handling) — HIGH
+6. [Observability](#6-observability) — HIGH/MEDIUM
+7. [Performance & Composition](#7-performance--composition) — MEDIUM
+8. [v4 Migration](#8-v4-migration) — MEDIUM
+9. [Advanced Patterns](#9-advanced-patterns) — MEDIUM
 
 ## 1. Parsing & Type Safety
 
-**Impact: CRITICAL**
+**Impact: CRITICAL/HIGH**
 
 ### Use safeParse() for User Input
 
@@ -92,7 +93,7 @@ function validateInput(data: unknown) {
 
 #### Problem
 
-When a schema contains async refinements (`.refine(async ...)`) or async transforms (`.transform(async ...)`), calling synchronous `.parse()` or `.safeParse()` will throw an error. The async refinement will not execute.
+When a schema contains async refinements (`.refine(async ...)`) or async transforms (`.transform(async ...)`), calling synchronous `.parse()` or `.safeParse()` throws instead of returning a result: the sync parse meets the Promise the async check returns and cannot wait for it.
 
 #### Incorrect
 
@@ -187,7 +188,7 @@ const Player = z.toZod<Player>()(
 
 ### Use .validate() When You Need Only a Boolean
 
-`parse-validate-boolean` · **MEDIUM** · Use .validate() for a yes or no, because it builds no error; use safeParse() when you need the parsed value.
+`parse-validate-boolean` · **HIGH** · Use .validate() for a yes or no, because it builds no error; use safeParse() when you need the parsed value.
 
 #### Problem
 
@@ -236,7 +237,7 @@ On a schema with an async refinement, `.validate()` throws, as `.safeParse()` do
 
 ## 2. Schema Design
 
-**Impact: CRITICAL**
+**Impact: CRITICAL/HIGH**
 
 ### Handle Unknown Keys Explicitly
 
@@ -481,7 +482,236 @@ Use `z.json()` for a value that is already parsed, such as a JSON column or a fi
 
 ---
 
-## 3. Refinements & Transforms
+## 3. Architecture & Boundaries
+
+**Impact: CRITICAL/HIGH**
+
+### Parse at System Boundaries, Not in Domain Logic
+
+`arch-boundary-parsing` · **CRITICAL** · Call safeParse() at entry points (API handlers, env startup, form resolvers, external fetches) and pass typed data inward. Domain logic receives typed values, not unknown.
+
+#### Problem
+
+When `safeParse()` calls are scattered throughout domain logic, every function must handle `unknown` input and validation errors. This mixes parsing concerns with business logic, makes error handling inconsistent, and creates redundant validation.
+
+#### Incorrect
+
+```typescript
+const OrderSchema = z.object({ id: z.string(), total: z.number().nonnegative() })
+
+// BUG: domain logic handles unknown input and parsing
+function calculateDiscount(data: unknown) {
+  const result = OrderSchema.safeParse(data)
+  if (!result.success) {
+    throw new Error("Invalid order")
+  }
+  const order = result.data
+  if (order.total > 100) {
+    return order.total * 0.1
+  }
+  return 0
+}
+
+// BUG: service layer re-parses what was already validated
+function processOrder(data: unknown) {
+  const result = OrderSchema.safeParse(data)
+  if (!result.success) return { error: "Invalid" }
+  const discount = calculateDiscount(data) // parses again!
+  return { total: result.data.total - discount }
+}
+```
+
+#### Correct
+
+```typescript
+// Parse ONCE at the boundary
+app.post("/orders", (req, res) => {
+  const result = OrderSchema.safeParse(req.body)
+  if (!result.success) {
+    return res.status(400).json({
+      errors: z.flattenError(result.error).fieldErrors,
+    })
+  }
+  // Pass typed data inward — no more unknown
+  const response = processOrder(result.data)
+  res.json(response)
+})
+
+// Domain logic receives typed data — no parsing needed
+function calculateDiscount(order: Order): number {
+  return order.total > 100 ? order.total * 0.1 : 0
+}
+
+function processOrder(order: Order) {
+  const discount = calculateDiscount(order)
+  return { total: order.total - discount }
+}
+
+type Order = z.infer<typeof OrderSchema>
+```
+
+#### Decision Table: Where to Parse
+
+| Boundary | Where to call safeParse() |
+|----------|--------------------------|
+| Express/Fastify route | In the route handler, before calling service functions |
+| tRPC | `.input(Schema)` — framework parses for you |
+| Next.js Server Action | At the top of the action function, before any logic |
+| React Hook Form | `zodResolver(Schema)` — resolver parses on submit |
+| Environment variables | At app startup (e.g., `envSchema.parse(process.env)`) |
+| External API response | Immediately after `fetch()`, before using the data |
+| Database results | After query, if schema might drift from DB shape |
+| Message queue consumer | At the top of the handler, before processing |
+
+#### Why
+
+Parsing at the boundary means domain functions are pure — they accept typed values and return typed values. This eliminates redundant validation, centralizes error handling, and makes business logic easier to test (no need to construct invalid inputs). The boundary layer is the only place that deals with `unknown` data.
+
+### Co-locate Schemas with Their Boundary Layer
+
+`arch-schema-organization` · **HIGH** · Place schemas next to the boundary that uses them. API schemas in api/users/schemas.ts, form schemas in features/profile/form-schema.ts. Domain types use z.infer, never re-export raw schemas across layers.
+
+#### Problem
+
+Dumping all schemas into a single `schemas/` folder creates a grab bag of unrelated schemas with no indication of where they're used. Schemas for API routes, form validation, and env parsing all mix together, making it unclear which boundary owns which schema.
+
+#### Incorrect
+
+```text
+# BUG: everything in one folder — no layering, unclear ownership
+src/
+  schemas/
+    user.ts          # used by API AND form AND env?
+    order.ts
+    config.ts
+    form-profile.ts
+    api-response.ts
+    db-result.ts
+```
+
+```typescript
+// BUG: domain module imports and re-exports raw schemas
+// src/domain/user.ts
+import { UserSchema } from "../schemas/user"
+export { UserSchema } // leaking parsing into domain
+```
+
+#### Correct
+
+```text
+src/
+  api/
+    users/
+      route.ts
+      schemas.ts       # API request/response schemas for /users
+    orders/
+      route.ts
+      schemas.ts       # API schemas for /orders
+  features/
+    profile/
+      form-schema.ts   # form validation schema
+      ProfileForm.tsx
+  config/
+    env.ts             # env var schema, parsed at startup
+  domain/
+    types.ts           # z.infer types only — no raw schemas
+```
+
+```typescript
+// api/users/schemas.ts — co-located with the route
+import * as z from "zod"
+
+export const CreateUserBody = z.object({
+  name: z.string().min(1),
+  email: z.email(),
+})
+
+export const UserResponse = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.email(),
+})
+```
+
+```typescript
+// domain/types.ts — inferred types only, no raw schemas
+import type { CreateUserBody, UserResponse } from "../api/users/schemas"
+import type * as z from "zod"
+
+export type CreateUser = z.infer<typeof CreateUserBody>
+export type User = z.infer<typeof UserResponse>
+```
+
+#### Why
+
+Co-location makes ownership clear: the API route handler and its schemas live in the same directory. When a route changes, the schema changes with it. Domain types are derived via `z.infer`, so the domain layer has no runtime dependency on Zod: its only Zod import is `import type`, which the compiler erases, and it never parses. This keeps parsing at the boundary and business logic free of validation concerns.
+
+### Evolve Schemas Without Breaking Consumers
+
+`arch-schema-versioning` · **HIGH** · Decide whether a schema parses input or describes output before calling a change safe. Additive changes are safe for input, and a new union member or a loosened bound breaks output readers.
+
+#### Problem
+
+Removing or tightening fields in a Zod schema silently breaks consumers. Because `z.object()` strips unknown keys by default, removed fields vanish from parsed output without any error — consumers reading that field get `undefined` at runtime despite TypeScript showing no compile error if they haven't updated their types.
+
+#### Incorrect
+
+```typescript
+// v1 — consumers depend on `role`
+const UserV1 = z.object({
+  name: z.string(),
+  email: z.email(),
+  role: z.enum(["admin", "user"]),
+  nickname: z.string(),
+})
+
+// v2 — BREAKING: removed `role`, consumers silently get undefined
+const UserV2 = z.object({
+  name: z.string(),
+  email: z.email(),
+  nickname: z.string(),
+  // role is gone — consumers calling user.role get undefined
+})
+```
+
+#### Correct
+
+```typescript
+// v2 — non-breaking: keep role, add displayName as optional, deprecate nickname
+const UserV2 = z.object({
+  name: z.string(),
+  email: z.email(),
+  role: z.enum(["admin", "user"]),         // kept — not removed
+  nickname: z.string(),                     // kept — deprecate in docs, remove in v3
+  displayName: z.string().optional(),       // new — optional so old payloads still parse
+})
+
+type UserV2 = z.infer<typeof UserV2>
+```
+
+#### Decision Table: Schema Changes
+
+Whether a change breaks depends on which way the data flows. An **input** schema parses what callers send you (a request body, a form, a message you consume): it breaks when data that used to pass now fails. An **output** schema describes what you send (a response, an event you publish): it breaks when a consumer meets a shape or value it does not handle.
+
+| Change | Input schema | Output schema | Safe approach |
+|--------|--------------|---------------|---------------|
+| Add optional field | No | No | `.optional()`: old data still parses, readers ignore it |
+| Add required field | **Yes**: old payloads fail | No for readers | Input: optional first, required in the next major |
+| Remove field | No: old payloads still parse, the key is stripped | **Yes**: readers get `undefined` | Deprecate first, remove in the next major |
+| Tighten constraint (e.g., min 1 → min 5) | **Yes**: valid data now fails | No | Input: announce, then tighten in the next major |
+| Loosen constraint (e.g., min 5 → min 1) | No | **Yes**: readers relying on the bound break | Output: treat it as a major change |
+| Rename field | **Yes** | **Yes** | Add the new name, keep the old one, migrate |
+| Change type (e.g., string → number) | **Yes** | **Yes** | New field with a new name, deprecate the old |
+| Add union or enum member | No | **Yes**: an exhaustive `switch` meets a value it has no case for | Output: ship readers that handle unknown values first |
+| Remove union or enum member | **Yes**: data with that value fails | No | Input: deprecate the value first |
+
+#### Why
+
+Zod schemas are runtime contracts. Changing them has the same impact as changing an API — consumers that depend on the shape will break. For an input schema, additive changes (new optional fields, loosened constraints, new union members) are safe and subtractive changes need a migration. For an output schema the direction flips: a new union member or a loosened bound reaches readers that do not expect it. Decide which side of the contract the schema sits on before calling a change safe.
+
+---
+
+## 4. Refinements & Transforms
 
 **Impact: HIGH**
 
@@ -649,7 +879,7 @@ const DateRange = z
 
 ---
 
-## 4. Error Handling
+## 5. Error Handling
 
 **Impact: HIGH**
 
@@ -795,7 +1025,179 @@ Error issues are routinely logged, sent to error monitoring (Sentry, Datadog), a
 
 ---
 
-## 5. Performance & Composition
+## 6. Observability
+
+**Impact: HIGH/MEDIUM**
+
+### Log Structured Errors, Not Raw ZodError
+
+`observe-structured-errors` · **HIGH** · Use z.flattenError() for compact, structured logs with request correlation IDs. Never console.log a raw ZodError — it's noisy, unstructured, and impossible to query.
+
+#### Problem
+
+Raw `ZodError` objects contain deeply nested issue arrays with internal metadata. Logging them directly produces noisy, unstructured output that's impossible to filter, alert on, or query in log aggregation tools (Datadog, Grafana, ELK).
+
+#### Incorrect
+
+```typescript
+const UserSchema = z.object({ name: z.string(), email: z.email() })
+
+// BUG: raw ZodError is noisy and unqueryable
+app.post("/api/users", (req, res) => {
+  const result = UserSchema.safeParse(req.body)
+  if (!result.success) {
+    logger.error("Validation failed", { error: result.error })
+    // Logs a massive nested object with internal Zod metadata
+    // Cannot search by field name, schema, or request
+    return res.status(400).json({ error: "Invalid input" })
+  }
+})
+```
+
+```typescript
+// BUG: console.log — no structure, no correlation
+const result = UserSchema.safeParse(data)
+if (!result.success) {
+  console.log("Validation failed:", result.error)
+}
+```
+
+#### Correct
+
+```typescript
+app.post("/api/users", (req, res) => {
+  const result = UserSchema.safeParse(req.body)
+  if (!result.success) {
+    const flat = z.flattenError(result.error)
+    logger.warn("validation_failed", {
+      requestId: req.get("x-request-id"),
+      schema: "UserSchema",
+      path: req.path,
+      formErrors: flat.formErrors,
+      fieldErrors: flat.fieldErrors,
+    })
+    return res.status(400).json({ errors: flat.fieldErrors })
+  }
+})
+```
+
+```typescript
+// Reusable helper for consistent structured logging
+type Logger = { warn(event: string, fields: Record<string, unknown>): void }
+
+function logValidationError(
+  logger: Logger,
+  opts: {
+    requestId: string
+    schema: string
+    error: z.ZodError
+    path?: string
+  }
+) {
+  const flat = z.flattenError(opts.error)
+  logger.warn("validation_failed", {
+    requestId: opts.requestId,
+    schema: opts.schema,
+    path: opts.path,
+    formErrors: flat.formErrors,
+    fieldErrors: flat.fieldErrors,
+    fieldCount: Object.keys(flat.fieldErrors).length,
+  })
+}
+```
+
+#### Why
+
+Structured logs with `z.flattenError()` are compact (field name → error messages), queryable (search by schema name or failing field), and correlatable (request ID ties the error to a specific request). This enables dashboards that show which schemas and fields fail most often, alerting on validation spike rates, and debugging specific user requests.
+
+### Track Validation Error Rates per Schema and Field
+
+`observe-error-metrics` · **MEDIUM** · Wrap safeParse in a tracked helper that increments counters per schema and per field on failure. Identify too-strict schemas (high failure rate) and too-loose schemas (never fail).
+
+#### Problem
+
+Without metrics on validation failures, you have no visibility into schema behavior in production. Too-strict schemas silently reject valid user input (causing UX frustration), while too-loose schemas that never fail may not be providing any real protection.
+
+#### Incorrect
+
+```typescript
+const OrderSchema = z.object({ sku: z.string(), quantity: z.int().positive() })
+
+// No monitoring — validation is a black box
+app.post("/api/orders", (req, res) => {
+  const result = OrderSchema.safeParse(req.body)
+  if (!result.success) {
+    return res.status(400).json({ error: "Invalid" })
+  }
+  // How often does this fail? Which fields? No one knows.
+})
+```
+
+#### Correct
+
+```typescript
+import * as z from "zod"
+
+const OrderSchema = z.object({ sku: z.string(), quantity: z.int().positive() })
+
+// Tracked safeParse wrapper
+function trackedSafeParse<T extends z.ZodType>(
+  schema: T,
+  data: unknown,
+  schemaName: string
+): z.ZodSafeParseResult<z.output<T>> {
+  const result = schema.safeParse(data)
+
+  metrics.increment("zod.validation.attempt", { schema: schemaName })
+
+  if (!result.success) {
+    metrics.increment("zod.validation.failure", { schema: schemaName })
+
+    // Track which fields fail
+    const flat = z.flattenError(result.error)
+    for (const field of Object.keys(flat.fieldErrors)) {
+      metrics.increment("zod.validation.field_error", {
+        schema: schemaName,
+        field,
+      })
+    }
+  }
+
+  return result
+}
+
+function processOrder(order: z.infer<typeof OrderSchema>) {
+  return { accepted: order.quantity }
+}
+
+// Usage
+app.post("/api/orders", (req, res) => {
+  const result = trackedSafeParse(OrderSchema, req.body, "OrderSchema")
+  if (!result.success) {
+    return res.status(400).json({
+      errors: z.flattenError(result.error).fieldErrors,
+    })
+  }
+  res.json(processOrder(result.data))
+})
+```
+
+#### What the Metrics Tell You
+
+| Signal | Meaning | Action |
+|--------|---------|--------|
+| High failure rate on a schema | Schema may be too strict | Review constraints, check if users send valid data that gets rejected |
+| One field dominates failures | Confusing input format | Improve form UX, add coercion, clarify docs |
+| Schema never fails | Schema may be too loose | Review if it's actually validating anything meaningful |
+| Failure spike after deploy | Schema change broke clients | Roll back or make the change additive |
+
+#### Why
+
+Validation metrics close the feedback loop between schema design and real-world usage. Without them, you're guessing whether schemas are helping or hurting. Tracking per-schema and per-field failure rates turns Zod from a silent gatekeeper into an observable system component.
+
+---
+
+## 7. Performance & Composition
 
 **Impact: MEDIUM**
 
@@ -987,7 +1389,7 @@ On invalid input Zod runs the standard parser again to build the issues: failure
 
 ---
 
-## 6. v4 Migration
+## 8. v4 Migration
 
 **Impact: MEDIUM**
 
@@ -1111,7 +1513,7 @@ An error map in Zod 4 returns a plain string instead of `{ message }`. Precedenc
 
 ---
 
-## 7. Advanced Patterns
+## 9. Advanced Patterns
 
 **Impact: MEDIUM**
 
@@ -1228,416 +1630,21 @@ const PortNumber = z.string().transform((val) => {
 // GOOD: staged parsing with pipe
 const PortNumber = z
   .string()
-  .pipe(z.coerce.number()) // stage 1: string → number
-  .pipe(z.int().min(1).max(65535)) // stage 2: validate range
+  .regex(z.regexes.integer, "Port must be digits") // stage 1: decimal digits only
+  .transform(Number) // stage 2: string → number
+  .pipe(z.int().min(1).max(65535)) // stage 3: validate the range
 
 PortNumber.parse("8080") // 8080
 PortNumber.safeParse("abc").success // false: stage 1 fails
-PortNumber.safeParse("99999").success // false: stage 2 fails
+PortNumber.safeParse("0x50").success // false: stage 1 fails
+PortNumber.safeParse("99999").success // false: stage 3 fails
 ```
 
 #### Why
 
-`.pipe()` feeds the output of one schema into another. Each stage produces Zod issues on failure, and each stage's type is inferred. `z.coerce.number()` accepts whatever `Number()` accepts, so `"0x50"` becomes 80, `"1e3"` becomes 1000 and `" 80 "` becomes 80. When only decimal digits are valid, check the string first: `z.string().regex(z.regexes.integer).transform(Number).pipe(z.int().min(1).max(65535))`.
+`.pipe()` feeds the output of one schema into another. Each stage produces Zod issues on failure, and each stage's type is inferred.
 
----
-
-## 8. Architecture & Boundaries
-
-**Impact: CRITICAL/HIGH**
-
-### Parse at System Boundaries, Not in Domain Logic
-
-`arch-boundary-parsing` · **CRITICAL** · Call safeParse() at entry points (API handlers, env startup, form resolvers, external fetches) and pass typed data inward. Domain logic receives typed values, not unknown.
-
-#### Problem
-
-When `safeParse()` calls are scattered throughout domain logic, every function must handle `unknown` input and validation errors. This mixes parsing concerns with business logic, makes error handling inconsistent, and creates redundant validation.
-
-#### Incorrect
-
-```typescript
-const OrderSchema = z.object({ id: z.string(), total: z.number().nonnegative() })
-
-// BUG: domain logic handles unknown input and parsing
-function calculateDiscount(data: unknown) {
-  const result = OrderSchema.safeParse(data)
-  if (!result.success) {
-    throw new Error("Invalid order")
-  }
-  const order = result.data
-  if (order.total > 100) {
-    return order.total * 0.1
-  }
-  return 0
-}
-
-// BUG: service layer re-parses what was already validated
-function processOrder(data: unknown) {
-  const result = OrderSchema.safeParse(data)
-  if (!result.success) return { error: "Invalid" }
-  const discount = calculateDiscount(data) // parses again!
-  return { total: result.data.total - discount }
-}
-```
-
-#### Correct
-
-```typescript
-// Parse ONCE at the boundary
-app.post("/orders", (req, res) => {
-  const result = OrderSchema.safeParse(req.body)
-  if (!result.success) {
-    return res.status(400).json({
-      errors: z.flattenError(result.error).fieldErrors,
-    })
-  }
-  // Pass typed data inward — no more unknown
-  const response = processOrder(result.data)
-  res.json(response)
-})
-
-// Domain logic receives typed data — no parsing needed
-function calculateDiscount(order: Order): number {
-  return order.total > 100 ? order.total * 0.1 : 0
-}
-
-function processOrder(order: Order) {
-  const discount = calculateDiscount(order)
-  return { total: order.total - discount }
-}
-
-type Order = z.infer<typeof OrderSchema>
-```
-
-#### Decision Table: Where to Parse
-
-| Boundary | Where to call safeParse() |
-|----------|--------------------------|
-| Express/Fastify route | In the route handler, before calling service functions |
-| tRPC | `.input(Schema)` — framework parses for you |
-| Next.js Server Action | At the top of the action function, before any logic |
-| React Hook Form | `zodResolver(Schema)` — resolver parses on submit |
-| Environment variables | At app startup (e.g., `envSchema.parse(process.env)`) |
-| External API response | Immediately after `fetch()`, before using the data |
-| Database results | After query, if schema might drift from DB shape |
-| Message queue consumer | At the top of the handler, before processing |
-
-#### Why
-
-Parsing at the boundary means domain functions are pure — they accept typed values and return typed values. This eliminates redundant validation, centralizes error handling, and makes business logic easier to test (no need to construct invalid inputs). The boundary layer is the only place that deals with `unknown` data.
-
-### Co-locate Schemas with Their Boundary Layer
-
-`arch-schema-organization` · **HIGH** · Place schemas next to the boundary that uses them. API schemas in api/users/schemas.ts, form schemas in features/profile/form-schema.ts. Domain types use z.infer, never re-export raw schemas across layers.
-
-#### Problem
-
-Dumping all schemas into a single `schemas/` folder creates a grab bag of unrelated schemas with no indication of where they're used. Schemas for API routes, form validation, and env parsing all mix together, making it unclear which boundary owns which schema.
-
-#### Incorrect
-
-```text
-# BUG: everything in one folder — no layering, unclear ownership
-src/
-  schemas/
-    user.ts          # used by API AND form AND env?
-    order.ts
-    config.ts
-    form-profile.ts
-    api-response.ts
-    db-result.ts
-```
-
-```typescript
-// BUG: domain module imports and re-exports raw schemas
-// src/domain/user.ts
-import { UserSchema } from "../schemas/user"
-export { UserSchema } // leaking parsing into domain
-```
-
-#### Correct
-
-```text
-src/
-  api/
-    users/
-      route.ts
-      schemas.ts       # API request/response schemas for /users
-    orders/
-      route.ts
-      schemas.ts       # API schemas for /orders
-  features/
-    profile/
-      form-schema.ts   # form validation schema
-      ProfileForm.tsx
-  config/
-    env.ts             # env var schema, parsed at startup
-  domain/
-    types.ts           # z.infer types only — no raw schemas
-```
-
-```typescript
-// api/users/schemas.ts — co-located with the route
-import * as z from "zod"
-
-export const CreateUserBody = z.object({
-  name: z.string().min(1),
-  email: z.email(),
-})
-
-export const UserResponse = z.object({
-  id: z.string(),
-  name: z.string(),
-  email: z.email(),
-})
-```
-
-```typescript
-// domain/types.ts — inferred types only, no raw schemas
-import type { CreateUserBody, UserResponse } from "../api/users/schemas"
-import type * as z from "zod"
-
-export type CreateUser = z.infer<typeof CreateUserBody>
-export type User = z.infer<typeof UserResponse>
-```
-
-#### Why
-
-Co-location makes ownership clear: the API route handler and its schemas live in the same directory. When a route changes, the schema changes with it. Domain types are derived via `z.infer` so the domain layer never depends on Zod directly — only on TypeScript types. This keeps parsing at the boundary and business logic free of validation concerns.
-
-### Evolve Schemas Without Breaking Consumers
-
-`arch-schema-versioning` · **MEDIUM** · Use additive changes for non-breaking evolution. New fields use .optional(). Never remove required fields without a major version bump.
-
-#### Problem
-
-Removing or tightening fields in a Zod schema silently breaks consumers. Because `z.object()` strips unknown keys by default, removed fields vanish from parsed output without any error — consumers reading that field get `undefined` at runtime despite TypeScript showing no compile error if they haven't updated their types.
-
-#### Incorrect
-
-```typescript
-// v1 — consumers depend on `role`
-const UserV1 = z.object({
-  name: z.string(),
-  email: z.email(),
-  role: z.enum(["admin", "user"]),
-  nickname: z.string(),
-})
-
-// v2 — BREAKING: removed `role`, consumers silently get undefined
-const UserV2 = z.object({
-  name: z.string(),
-  email: z.email(),
-  nickname: z.string(),
-  // role is gone — consumers calling user.role get undefined
-})
-```
-
-#### Correct
-
-```typescript
-// v2 — non-breaking: keep role, add displayName as optional, deprecate nickname
-const UserV2 = z.object({
-  name: z.string(),
-  email: z.email(),
-  role: z.enum(["admin", "user"]),         // kept — not removed
-  nickname: z.string(),                     // kept — deprecate in docs, remove in v3
-  displayName: z.string().optional(),       // new — optional so old payloads still parse
-})
-
-type UserV2 = z.infer<typeof UserV2>
-```
-
-#### Decision Table: Schema Changes
-
-| Change | Breaking? | Safe Approach |
-|--------|-----------|---------------|
-| Add optional field | No | `.optional()` — old data still parses |
-| Add required field | **Yes** | Make optional first, require in next major |
-| Remove field | **Yes** | Deprecate first, remove in next major |
-| Tighten constraint (e.g., min 1 → min 5) | **Yes** | Previously valid data now fails |
-| Loosen constraint (e.g., min 5 → min 1) | No | All existing data still valid |
-| Rename field | **Yes** | Add new name as optional, keep old, migrate |
-| Change type (e.g., string → number) | **Yes** | New field with new name, deprecate old |
-| Add union member | No | Existing data still matches |
-| Remove union member | **Yes** | Existing data with that value fails |
-
-#### Why
-
-Zod schemas are runtime contracts. Changing them has the same impact as changing an API — consumers that depend on the shape will break. Additive changes (new optional fields, loosened constraints, new union members) are always safe. Subtractive changes (removing fields, tightening constraints) require coordinated migration across all consumers.
-
----
-
-## 9. Observability
-
-**Impact: HIGH/MEDIUM**
-
-### Log Structured Errors, Not Raw ZodError
-
-`observe-structured-errors` · **HIGH** · Use z.flattenError() for compact, structured logs with request correlation IDs. Never console.log a raw ZodError — it's noisy, unstructured, and impossible to query.
-
-#### Problem
-
-Raw `ZodError` objects contain deeply nested issue arrays with internal metadata. Logging them directly produces noisy, unstructured output that's impossible to filter, alert on, or query in log aggregation tools (Datadog, Grafana, ELK).
-
-#### Incorrect
-
-```typescript
-const UserSchema = z.object({ name: z.string(), email: z.email() })
-
-// BUG: raw ZodError is noisy and unqueryable
-app.post("/api/users", (req, res) => {
-  const result = UserSchema.safeParse(req.body)
-  if (!result.success) {
-    logger.error("Validation failed", { error: result.error })
-    // Logs a massive nested object with internal Zod metadata
-    // Cannot search by field name, schema, or request
-    return res.status(400).json({ error: "Invalid input" })
-  }
-})
-```
-
-```typescript
-// BUG: console.log — no structure, no correlation
-const result = UserSchema.safeParse(data)
-if (!result.success) {
-  console.log("Validation failed:", result.error)
-}
-```
-
-#### Correct
-
-```typescript
-app.post("/api/users", (req, res) => {
-  const result = UserSchema.safeParse(req.body)
-  if (!result.success) {
-    const flat = z.flattenError(result.error)
-    logger.warn("validation_failed", {
-      requestId: req.get("x-request-id"),
-      schema: "UserSchema",
-      path: req.path,
-      formErrors: flat.formErrors,
-      fieldErrors: flat.fieldErrors,
-    })
-    return res.status(400).json({ errors: flat.fieldErrors })
-  }
-})
-```
-
-```typescript
-// Reusable helper for consistent structured logging
-type Logger = { warn(event: string, fields: Record<string, unknown>): void }
-
-function logValidationError(
-  logger: Logger,
-  opts: {
-    requestId: string
-    schema: string
-    error: z.ZodError
-    path?: string
-  }
-) {
-  const flat = z.flattenError(opts.error)
-  logger.warn("validation_failed", {
-    requestId: opts.requestId,
-    schema: opts.schema,
-    path: opts.path,
-    formErrors: flat.formErrors,
-    fieldErrors: flat.fieldErrors,
-    fieldCount: Object.keys(flat.fieldErrors).length,
-  })
-}
-```
-
-#### Why
-
-Structured logs with `z.flattenError()` are compact (field name → error messages), queryable (search by schema name or failing field), and correlatable (request ID ties the error to a specific request). This enables dashboards that show which schemas and fields fail most often, alerting on validation spike rates, and debugging specific user requests.
-
-### Track Validation Error Rates per Schema and Field
-
-`observe-error-metrics` · **MEDIUM** · Wrap safeParse in a tracked helper that increments counters per schema and per field on failure. Identify too-strict schemas (high failure rate) and too-loose schemas (never fail).
-
-#### Problem
-
-Without metrics on validation failures, you have no visibility into schema behavior in production. Too-strict schemas silently reject valid user input (causing UX frustration), while too-loose schemas that never fail may not be providing any real protection.
-
-#### Incorrect
-
-```typescript
-const OrderSchema = z.object({ sku: z.string(), quantity: z.int().positive() })
-
-// No monitoring — validation is a black box
-app.post("/api/orders", (req, res) => {
-  const result = OrderSchema.safeParse(req.body)
-  if (!result.success) {
-    return res.status(400).json({ error: "Invalid" })
-  }
-  // How often does this fail? Which fields? No one knows.
-})
-```
-
-#### Correct
-
-```typescript
-import * as z from "zod"
-
-const OrderSchema = z.object({ sku: z.string(), quantity: z.int().positive() })
-
-// Tracked safeParse wrapper
-function trackedSafeParse<T extends z.ZodType>(
-  schema: T,
-  data: unknown,
-  schemaName: string
-): z.ZodSafeParseResult<z.output<T>> {
-  const result = schema.safeParse(data)
-
-  metrics.increment("zod.validation.attempt", { schema: schemaName })
-
-  if (!result.success) {
-    metrics.increment("zod.validation.failure", { schema: schemaName })
-
-    // Track which fields fail
-    const flat = z.flattenError(result.error)
-    for (const field of Object.keys(flat.fieldErrors)) {
-      metrics.increment("zod.validation.field_error", {
-        schema: schemaName,
-        field,
-      })
-    }
-  }
-
-  return result
-}
-
-function processOrder(order: z.infer<typeof OrderSchema>) {
-  return { accepted: order.quantity }
-}
-
-// Usage
-app.post("/api/orders", (req, res) => {
-  const result = trackedSafeParse(OrderSchema, req.body, "OrderSchema")
-  if (!result.success) {
-    return res.status(400).json({
-      errors: z.flattenError(result.error).fieldErrors,
-    })
-  }
-  res.json(processOrder(result.data))
-})
-```
-
-#### What the Metrics Tell You
-
-| Signal | Meaning | Action |
-|--------|---------|--------|
-| High failure rate on a schema | Schema may be too strict | Review constraints, check if users send valid data that gets rejected |
-| One field dominates failures | Confusing input format | Improve form UX, add coercion, clarify docs |
-| Schema never fails | Schema may be too loose | Review if it's actually validating anything meaningful |
-| Failure spike after deploy | Schema change broke clients | Roll back or make the change additive |
-
-#### Why
-
-Validation metrics close the feedback loop between schema design and real-world usage. Without them, you're guessing whether schemas are helping or hurting. Tracking per-schema and per-field failure rates turns Zod from a silent gatekeeper into an observable system component.
+Check the string before converting it. `z.coerce.number()` looks like the obvious first stage, but it accepts whatever `Number()` accepts: `"0x50"` becomes 80, `"1e3"` becomes 1000 and `" 80 "` becomes 80. Use `.pipe(z.coerce.number())` only when those inputs are acceptable, for example a value you produced yourself.
 
 ---
 

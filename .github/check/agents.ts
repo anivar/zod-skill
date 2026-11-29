@@ -173,6 +173,8 @@ function compile(dir: string, ids: string[]): Compiled {
       const rule = frontmatter(read(file), file);
       for (const key of ["title", "impact", "description", "tags"]) if (!rule.fields[key]) problems.push(`${file}: frontmatter has no ${key}`);
       if (rule.fields.impact && !["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(rule.fields.impact)) problems.push(`${file}: impact "${rule.fields.impact}"`);
+      if (rule.fields.impact && !c.impact.split("/").includes(rule.fields.impact))
+        problems.push(`${file}: impact ${rule.fields.impact} is outside its category's ${c.impact}`);
       const body = rule.body.replace(/^\s*# .*\n+/, "").trim();
       parts.push(`### ${rule.fields.title}\n\n\`${id}\` · **${rule.fields.impact}** · ${rule.fields.description}\n\n${demote(body, 2)}`);
     }

@@ -15,7 +15,7 @@ compatibility: "TypeScript ^5.5 projects using zod ^4.6.0 (checked against zod 4
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.1.2
   tags: zod, validation, schema, typescript, parsing, type-inference, forms, api, testing, jest, vitest, zod3
 ---
 
@@ -34,6 +34,7 @@ Decide per file, before writing a schema. The import specifier wins; the install
 | `from "zod"`, and the lockfile resolves `zod` to 4.x | Zod 4 |
 | `from "zod"`, and the lockfile resolves `zod` to 3.x | Zod 3 |
 | No lockfile: the `zod` range in `package.json` (`^3.25.0` is Zod 3, `^4.0.0` is Zod 4) | By range |
+| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. Upgrading to `^3.25.0` stays on Zod 3 and adds `zod/v4` for a file-by-file migration |
 | Nothing resolvable | Say so, default to Zod 4 (npm `latest`), and name the assumption in the change |
 
 Both package lines carry both APIs. `zod@3.25.x` exports Zod 4 at `zod/v4` and `zod/v4-mini`; `zod@4.x` exports Zod 3 at `zod/v3`; zod.dev/v4/versioning says the subpaths stay available. A library that accepts either declares `"zod": "^3.25.0 || ^4.0.0"` (zod.dev/v4/versioning) and follows zod.dev/library-authors.
@@ -57,26 +58,26 @@ Zod is for **runtime type validation** — parsing untrusted data at system boun
 
 | Priority | Category | Impact | Prefix |
 |----------|----------|--------|--------|
-| 1 | Parsing & Type Safety | CRITICAL | `parse-` |
-| 2 | Schema Design | CRITICAL | `schema-` |
-| 3 | Refinements & Transforms | HIGH | `refine-` |
-| 4 | Error Handling | HIGH | `error-` |
-| 5 | Performance & Composition | MEDIUM | `perf-` |
-| 6 | v4 Migration | MEDIUM | `migrate-` |
-| 7 | Advanced Patterns | MEDIUM | `pattern-` |
-| 8 | Architecture & Boundaries | CRITICAL/HIGH | `arch-` |
-| 9 | Observability | HIGH/MEDIUM | `observe-` |
+| 1 | Parsing & Type Safety | CRITICAL/HIGH | `parse-` |
+| 2 | Schema Design | CRITICAL/HIGH | `schema-` |
+| 3 | Architecture & Boundaries | CRITICAL/HIGH | `arch-` |
+| 4 | Refinements & Transforms | HIGH | `refine-` |
+| 5 | Error Handling | HIGH | `error-` |
+| 6 | Observability | HIGH/MEDIUM | `observe-` |
+| 7 | Performance & Composition | MEDIUM | `perf-` |
+| 8 | v4 Migration | MEDIUM | `migrate-` |
+| 9 | Advanced Patterns | MEDIUM | `pattern-` |
 
 ## Quick Reference
 
-### 1. Parsing & Type Safety (CRITICAL)
+### 1. Parsing & Type Safety (CRITICAL/HIGH)
 
 - `parse-use-safeParse` — Use `safeParse()` for user input instead of `parse()` which throws
 - `parse-async-required` — Must use `parseAsync()`/`safeParseAsync()` when schema has async refinements
 - `parse-infer-types` — Use `z.infer<typeof Schema>` for output types; never manually duplicate types
 - `parse-validate-boolean` — Use `.validate()` for a yes or no; it narrows to the input type, so use `safeParse()` for the output
 
-### 2. Schema Design (CRITICAL)
+### 2. Schema Design (CRITICAL/HIGH)
 
 - `schema-object-unknowns` — `z.object()` strips unknown keys; use `strictObject` or `looseObject`
 - `schema-union-discriminated` — Use `z.discriminatedUnion()` for tagged unions, not `z.union()`
@@ -84,47 +85,47 @@ Zod is for **runtime type validation** — parsing untrusted data at system boun
 - `schema-recursive-types` — Use a getter for recursive schemas; cyclic input parses since 4.5
 - `schema-json-string` — `z.json()` does not parse a string; decode JSON text with a codec
 
-### 3. Refinements & Transforms (HIGH)
+### 3. Architecture & Boundaries (CRITICAL/HIGH)
+
+- `arch-boundary-parsing` — Parse at system boundaries (API handler, env, form, fetch); pass typed data to domain logic
+- `arch-schema-organization` — Co-locate schemas with their boundary layer; domain types use `z.infer`
+- `arch-schema-versioning` — Input or output decides what breaks: additive is safe for input, a new union member breaks output readers
+
+### 4. Refinements & Transforms (HIGH)
 
 - `refine-never-throw` — Never throw inside `.refine()` or `.transform()`; return false, or add issues through `ctx`
 - `refine-vs-transform` — `.refine()` for validation, `.transform()` for conversion, `.pipe()` for staging
 - `refine-cross-field` — Refine the parent object and set `path`; `.superRefine()` for several issues
 
-### 4. Error Handling (HIGH)
+### 5. Error Handling (HIGH)
 
 - `error-custom-messages` — Use the `error` parameter; `required_error`/`invalid_type_error` are gone, `message` is deprecated
 - `error-formatting` — `z.flattenError()` for forms, `z.treeifyError()` for nested; `formatError` deprecated
 - `error-input-security` — Never use `reportInput: true` in production; leaks sensitive data
 
-### 5. Performance & Composition (MEDIUM)
+### 6. Observability (HIGH/MEDIUM)
+
+- `observe-structured-errors` — Use `z.flattenError()` for compact structured logs with request correlation IDs
+- `observe-error-metrics` — `trackedSafeParse()` wrapper to increment counters per schema and field on failure
+
+### 7. Performance & Composition (MEDIUM)
 
 - `perf-extend-spread` — Use `{ ...Schema.shape }` spread over chained `.extend()` for large schemas
 - `perf-reuse-schemas` — Define once, derive with `.pick()`, `.omit()`, `.partial()`
 - `perf-zod-mini` — Use Zod Mini (`zod/mini`) only under a strict client bundle budget; load a locale
 - `perf-compile` — Compile the final schema with `z.compile()`; prove it compiled with `strict: true` in a test
 
-### 6. v4 Migration (MEDIUM)
+### 8. v4 Migration (MEDIUM)
 
 - `migrate-string-formats` — Use `z.email()`, `z.uuid()`, `z.url()` not `z.string().email()`
 - `migrate-native-enum` — Use unified `z.enum()` for TS enums; `z.nativeEnum()` is deprecated
 - `migrate-error-api` — Use the `error` parameter; `errorMap` is gone and `message` is deprecated
 
-### 7. Advanced Patterns (MEDIUM)
+### 9. Advanced Patterns (MEDIUM)
 
 - `pattern-branded-types` — `.brand<"Name">()` for nominal typing (USD vs EUR)
 - `pattern-codecs` — `z.codec()` for bidirectional transforms (parse + serialize)
 - `pattern-pipe` — `.pipe()` for staged parsing (string → number → validate range)
-
-### 8. Architecture & Boundaries (CRITICAL/HIGH)
-
-- `arch-boundary-parsing` — Parse at system boundaries (API handler, env, form, fetch); pass typed data to domain logic
-- `arch-schema-organization` — Co-locate schemas with their boundary layer; domain types use `z.infer`
-- `arch-schema-versioning` — Additive changes only for non-breaking evolution; new fields use `.optional()`
-
-### 9. Observability (HIGH/MEDIUM)
-
-- `observe-structured-errors` — Use `z.flattenError()` for compact structured logs with request correlation IDs
-- `observe-error-metrics` — `trackedSafeParse()` wrapper to increment counters per schema and field on failure
 
 ## Schema Types Quick Reference
 

@@ -203,8 +203,8 @@ it("reports all validation errors at once", () => {
   const result = UserSchema.safeParse({})
   expect(result.success).toBe(false)
   if (!result.success) {
-    // Zod reports all issues, not just the first
-    expect(result.error.issues.length).toBeGreaterThanOrEqual(3)
+    // Zod reports all issues, not just the first, in the order of the shape
+    expect(result.error.issues.map((i) => i.path.join("."))).toEqual(["name", "email", "age"])
   }
 })
 ```
@@ -237,19 +237,19 @@ const UserSchema = z.object({
 describe("with generated data", () => {
   beforeEach(() => seed(42)) // deterministic
 
-  it("schema accepts its own generated data", () => {
-    const user = fake(UserSchema)
-    expect(UserSchema.safeParse(user).success).toBe(true)
-  })
+  const adminEmails = (users: z.infer<typeof UserSchema>[]) =>
+    users.filter((u) => u.role === "admin").map((u) => u.email)
 
-  it("generates array of valid items", () => {
-    const users = Array.from({ length: 10 }, () => fake(UserSchema))
-    users.forEach((u) => {
-      expect(UserSchema.safeParse(u).success).toBe(true)
-    })
+  // Generated data fills the fields the test does not care about; the test sets the rest
+  it("lists the admins' emails", () => {
+    const user = (role: "admin" | "user", email: string) => ({ ...UserSchema.parse(fake(UserSchema)), role, email })
+    const users = [user("admin", "a@example.com"), user("user", "b@example.com"), user("admin", "c@example.com")]
+    expect(adminEmails(users)).toEqual(["a@example.com", "c@example.com"])
   })
 })
 ```
+
+A test that a schema accepts its own `fake()` output passes for any schema the generator understands, so it checks the generator, not the schema. Test the schema with hand-written values at its edges.
 
 ### Not @anatine/zod-mock
 
@@ -362,92 +362,14 @@ it("does not insert invalid data", async () => {
 npm install -D fast-check
 ```
 
-A property states a rule that holds for every input. fast-check generates the inputs, reports the seed of a failure, and shrinks a failing input to the smallest case. Build the inputs with fast-check arbitraries so a failure shrinks, and state the rule as a relation between results, not by repeating the schema's logic (rule 10).
-
-```typescript
-import fc from "fast-check"
-
-const LineSchema = z.object({
-  priceMinor: z.number().int().min(0),
-  qty: z.number().int().min(1),
-})
-
-const OrderSchema = z
-  .object({ lines: z.array(LineSchema).min(1) })
-  .transform((order) => ({
-    ...order,
-    totalMinor: order.lines.reduce((sum, l) => sum + l.priceMinor * l.qty, 0),
-  }))
-
-const lineArb = fc.record({
-  priceMinor: fc.integer({ min: 0, max: 100_000 }),
-  qty: fc.integer({ min: 1, max: 20 }),
-})
-const linesArb = fc.array(lineArb, { minLength: 1, maxLength: 30 })
-
-const totalOf = (lines: z.input<typeof LineSchema>[]) => {
-  const result = OrderSchema.safeParse({ lines })
-  expect(result.success).toBe(true)
-  return result.data!.totalMinor
-}
-
-it("one unit costs its price", () => {
-  fc.assert(
-    fc.property(fc.integer({ min: 0, max: 100_000 }), (priceMinor) => {
-      expect(totalOf([{ priceMinor, qty: 1 }])).toBe(priceMinor)
-    }),
-  )
-})
-
-it("a line of quantity n costs the same as n lines of quantity 1", () => {
-  fc.assert(
-    fc.property(lineArb, (line) => {
-      const units = Array.from({ length: line.qty }, () => ({ priceMinor: line.priceMinor, qty: 1 }))
-      expect(totalOf([line])).toBe(totalOf(units))
-    }),
-  )
-})
-
-it("the total of two sets of lines is the sum of their totals", () => {
-  fc.assert(
-    fc.property(linesArb, linesArb, (a, b) => {
-      expect(totalOf([...a, ...b])).toBe(totalOf(a) + totalOf(b))
-    }),
-  )
-})
-
-it("any integer age outside 0..150 is rejected", () => {
-  fc.assert(
-    fc.property(fc.oneof(fc.integer({ max: -1 }), fc.integer({ min: 151 })), (age) => {
-      expect(UserSchema.safeParse({ name: "a", email: "a@example.com", age }).success).toBe(false)
-    }),
-  )
-})
-```
-
-To check that a schema accepts its own generated data, let fast-check choose the faker's seed. A failure then
-reports a seed that reproduces the data; it does not shrink.
-
-```typescript
-import { fake, seed } from "zod-schema-faker/v4"
-
-it("schema accepts its own generated data", () => {
-  fc.assert(
-    fc.property(fc.integer({ min: 0, max: 2 ** 31 - 1 }), (s) => {
-      seed(s)
-      expect(UserSchema.safeParse(fake(UserSchema)).success).toBe(true)
-    }),
-    { numRuns: 200 },
-  )
-})
-```
-
-Never write `fc.property(fc.constant(null), ...)`: it generates nothing, its counterexample is `[null]`, and the
-data that failed is lost.
+The worked properties (an order total, a rejected range, a seeded property over `fake()` output) are in [testing.md](testing.md#property-based-testing). The API to remember: `fc.assert(fc.property(arb, (value) => { ... }))`, arbitraries such as `fc.integer({ min, max })`, `fc.record({...})`, `fc.array(arb, { minLength, maxLength })` and `fc.oneof(a, b)`, and `{ numRuns, seed }` as the second argument to `fc.assert`.
 
 ### Transform Output Testing
 
 ```typescript
+import fc from "fast-check"
+import { fake, seed } from "zod-schema-faker/v4"
+
 const InputSchema = z.object({ cents: z.string().regex(z.regexes.integer) })
 const OutputSchema = z.object({ cents: z.int() })
 const Transformed = InputSchema.transform((v) => ({ cents: Number(v.cents) }))

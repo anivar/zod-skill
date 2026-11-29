@@ -50,15 +50,15 @@ compiles against zod 3.25.76, and every Zod 3 claim runs on it. Run the check wi
 
 | Priority | Category | Rules | Impact |
 |----------|----------|-------|--------|
-| 1 | Parsing & Type Safety | 4 | CRITICAL |
-| 2 | Schema Design | 5 | CRITICAL |
-| 3 | Refinements & Transforms | 3 | HIGH |
-| 4 | Error Handling | 3 | HIGH |
-| 5 | Performance & Composition | 4 | MEDIUM |
-| 6 | v4 Migration | 3 | MEDIUM |
-| 7 | Advanced Patterns | 3 | MEDIUM |
-| 8 | Architecture & Boundaries | 3 | CRITICAL/HIGH |
-| 9 | Observability | 2 | HIGH/MEDIUM |
+| 1 | Parsing & Type Safety | 4 | CRITICAL/HIGH |
+| 2 | Schema Design | 5 | CRITICAL/HIGH |
+| 3 | Architecture & Boundaries | 3 | CRITICAL/HIGH |
+| 4 | Refinements & Transforms | 3 | HIGH |
+| 5 | Error Handling | 3 | HIGH |
+| 6 | Observability | 2 | HIGH/MEDIUM |
+| 7 | Performance & Composition | 4 | MEDIUM |
+| 8 | v4 Migration | 3 | MEDIUM |
+| 9 | Advanced Patterns | 3 | MEDIUM |
 
 Each rule file contains:
 - Why it matters
@@ -138,18 +138,18 @@ Each rule file contains:
 |-------|---------------|---------|
 | [jest-skill](https://github.com/anivar/jest-skill) | Jest best practices — mock design, async testing, matchers, timers, snapshots | `npx skills add anivar/jest-skill -g` |
 | [zod-testing](https://github.com/anivar/zod-testing) | Zod schema testing — safeParse, mock data, property-based | `npx skills add anivar/zod-testing -g` |
-| [msw-skill](https://github.com/anivar/msw-skill) | MSW 2.0 API mocking — handlers, responses, GraphQL | `npx skills add anivar/msw-skill -g` |
+| [msw-skill](https://github.com/anivar/msw-skill) | MSW 3 API mocking — handlers, responses, GraphQL, WebSocket, v1 to v3 migration | `npx skills add anivar/msw-skill -g` |
 | [redux-saga-testing](https://github.com/anivar/redux-saga-testing) | Redux-Saga testing — expectSaga, testSaga, providers | `npx skills add anivar/redux-saga-testing -g` |
 
 ### Library & Framework Skills
 | Skill | What it covers | Install |
 |-------|---------------|---------|
 | [redux-saga-skill](https://github.com/anivar/redux-saga-skill) | Redux-Saga effects, fork model, channels, RTK | `npx skills add anivar/redux-saga-skill -g` |
-| [msw-skill](https://github.com/anivar/msw-skill) | MSW 2.0 handlers, responses, migration | `npx skills add anivar/msw-skill -g` |
 
-### Engineering Analysis
+### Engineering Practice
 | Skill | What it covers | Install |
 |-------|---------------|---------|
+| [agentic-sdlc](https://github.com/anivar/agentic-sdlc) | Plans, thin slices, test-first, review and evidence for coding agents, with a guard hook | `npx skills add anivar/agentic-sdlc -g` |
 | [contributor-codebase-analyzer](https://github.com/anivar/contributor-codebase-analyzer) | Code analysis, annual reviews, promotion readiness | `npx skills add anivar/contributor-codebase-analyzer -g` |
 
 ## Author

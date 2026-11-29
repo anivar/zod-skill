@@ -1,6 +1,6 @@
 ---
 title: Use .validate() When You Need Only a Boolean
-impact: MEDIUM
+impact: HIGH
 description: Use .validate() for a yes or no, because it builds no error; use safeParse() when you need the parsed value.
 tags: parsing, validate, performance, type-guard
 ---

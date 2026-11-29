@@ -9,7 +9,7 @@ tags: parsing, async, refinement, transform
 
 ## Problem
 
-When a schema contains async refinements (`.refine(async ...)`) or async transforms (`.transform(async ...)`), calling synchronous `.parse()` or `.safeParse()` will throw an error. The async refinement will not execute.
+When a schema contains async refinements (`.refine(async ...)`) or async transforms (`.transform(async ...)`), calling synchronous `.parse()` or `.safeParse()` throws instead of returning a result: the sync parse meets the Promise the async check returns and cannot wait for it.
 
 ## Incorrect
 

@@ -5,7 +5,7 @@
 The Zod 3 form of every rule in `v3/rules/`, expanded, for agents that read one file. A rule with no file here
 applies as written in `AGENTS.md`; the check compiles those rules against Zod 3 to keep that true. The rules
 with no Zod 3 form at all are listed in `v3/references/zod-3.md`. Source: `SKILL.md` and `v3/rules/*.md`.
-Baseline: zod ^3.25.0, checked against zod 3.25.76. Skill version 2.1.1.
+Baseline: zod ^3.25.0, checked against zod 3.25.76. Skill version 2.1.2.
 
 ## Abstract
 
@@ -22,6 +22,7 @@ Decide per file, before writing a schema. The import specifier wins; the install
 | `from "zod"`, and the lockfile resolves `zod` to 4.x | Zod 4 |
 | `from "zod"`, and the lockfile resolves `zod` to 3.x | Zod 3 |
 | No lockfile: the `zod` range in `package.json` (`^3.25.0` is Zod 3, `^4.0.0` is Zod 4) | By range |
+| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. Upgrading to `^3.25.0` stays on Zod 3 and adds `zod/v4` for a file-by-file migration |
 | Nothing resolvable | Say so, default to Zod 4 (npm `latest`), and name the assumption in the change |
 
 Both package lines carry both APIs. `zod@3.25.x` exports Zod 4 at `zod/v4` and `zod/v4-mini`; `zod@4.x` exports Zod 3 at `zod/v3`; zod.dev/v4/versioning says the subpaths stay available. A library that accepts either declares `"zod": "^3.25.0 || ^4.0.0"` (zod.dev/v4/versioning) and follows zod.dev/library-authors.
@@ -30,19 +31,19 @@ A Zod 4 file takes `rules/` and `references/` as written. For a Zod 3 file, read
 
 ## Table of Contents
 
-1. [Parsing & Type Safety](#1-parsing--type-safety) — CRITICAL
-2. [Schema Design](#2-schema-design) — CRITICAL
-3. [Refinements & Transforms](#3-refinements--transforms) — HIGH
-4. [Error Handling](#4-error-handling) — HIGH
-5. [Performance & Composition](#5-performance--composition) — MEDIUM
-6. [v4 Migration](#6-v4-migration) — MEDIUM
-7. [Advanced Patterns](#7-advanced-patterns) — MEDIUM
-8. [Architecture & Boundaries](#8-architecture--boundaries) — CRITICAL/HIGH
-9. [Observability](#9-observability) — HIGH/MEDIUM
+1. [Parsing & Type Safety](#1-parsing--type-safety) — CRITICAL/HIGH
+2. [Schema Design](#2-schema-design) — CRITICAL/HIGH
+3. [Architecture & Boundaries](#3-architecture--boundaries) — CRITICAL/HIGH
+4. [Refinements & Transforms](#4-refinements--transforms) — HIGH
+5. [Error Handling](#5-error-handling) — HIGH
+6. [Observability](#6-observability) — HIGH/MEDIUM
+7. [Performance & Composition](#7-performance--composition) — MEDIUM
+8. [v4 Migration](#8-v4-migration) — MEDIUM
+9. [Advanced Patterns](#9-advanced-patterns) — MEDIUM
 
 ## 1. Parsing & Type Safety
 
-**Impact: CRITICAL**
+**Impact: CRITICAL/HIGH**
 
 ### Use safeParse() for User Input (Zod 3)
 
@@ -194,7 +195,7 @@ const PlayerSchema: z.ZodType<Player> = z.object({ username: z.string(), xp: z.n
 
 ### A Yes or No Is safeParse().success (Zod 3)
 
-`parse-validate-boolean` · **MEDIUM** · Zod 3 has no .validate(). Read .safeParse(x).success for a boolean, and use the parsed value from .data when you need it.
+`parse-validate-boolean` · **HIGH** · Zod 3 has no .validate(). Read .safeParse(x).success for a boolean, and use the parsed value from .data when you need it.
 
 Zod 4 form: `rules/parse-validate-boolean.md`.
 
@@ -236,7 +237,7 @@ function nextPort(raw: unknown) {
 
 ## 2. Schema Design
 
-**Impact: CRITICAL**
+**Impact: CRITICAL/HIGH**
 
 ### Handle Unknown Keys Explicitly (Zod 3)
 
@@ -475,622 +476,7 @@ const toText = (body: z.infer<typeof Body>) => JSON.stringify(body)
 
 ---
 
-## 3. Refinements & Transforms
-
-**Impact: HIGH**
-
-### Never Throw in Refinements (Zod 3)
-
-`refine-never-throw` · **HIGH** · Refinement and transform functions must never throw in Zod 3 either. Return false from .refine(), call ctx.addIssue() in .superRefine() and in a transform, and return z.NEVER from a failed transform.
-
-Zod 4 form: `rules/refine-never-throw.md`.
-
-#### Problem
-
-An exception thrown inside `.refine()` or `.transform()` escapes `safeParse()` as a plain `Error` in Zod 3 as in Zod 4 (V16). Zod 4 reports a transform failure by pushing onto `ctx.issues`; a Zod 3 transform context has no `issues` array, only `addIssue()` and `path`.
-
-#### Incorrect
-
-```typescript
-// BUG: the throw escapes safeParse()
-const PositiveNumber = z.number().refine((n) => {
-  if (n <= 0) throw new Error("Must be positive")
-  return true
-})
-
-// BUG: ctx.issues does not exist in Zod 3
-const NumericText = z.string().transform((val, ctx) => {
-  const n = Number(val)
-  // @ts-expect-error Zod 3's RefinementCtx has addIssue() and path, no issues
-  if (Number.isNaN(n)) ctx.issues.push({ code: "custom", message: "Not a number" })
-  return n
-})
-```
-
-#### Correct
-
-```typescript
-// GOOD: .refine() returns a boolean; message is the Zod 3 parameter
-const PositiveNumber = z.number().refine((n) => n > 0, { message: "Must be positive" })
-
-// GOOD: .superRefine() adds several issues through ctx
-const Password = z.string().superRefine((val, ctx) => {
-  if (val.length < 8) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Password must be at least 8 characters" })
-  }
-  if (!/[A-Z]/.test(val)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Password must contain an uppercase letter" })
-  }
-})
-
-// GOOD: a transform reports with ctx.addIssue() and returns z.NEVER
-const NumericString = z.string().transform((val, ctx) => {
-  const n = Number(val)
-  if (Number.isNaN(n)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Not a number" })
-    return z.NEVER
-  }
-  return n
-})
-```
-
-#### Why
-
-Both `.superRefine()` and `.transform()` receive a `RefinementCtx` in Zod 3, with `addIssue()` and `path`. `z.ZodIssueCode.custom` is the code for a hand-written issue, and `z.NEVER` is the return value that says the transform produced nothing. Zod 4 keeps `ctx.addIssue()` in `.superRefine()`, replaces it in transforms with `ctx.issues.push()`, and drops `ctx.path`.
-
-### Refine for Validation, Transform for Conversion (Zod 3)
-
-`refine-vs-transform` · **HIGH** · In Zod 3 check a numeric string with a regex literal, convert with .transform(Number), and validate the number with .pipe(z.number().int()). z.regexes and z.int() do not exist.
-
-Zod 4 form: `rules/refine-vs-transform.md`.
-
-#### Problem
-
-The Zod 4 rule uses `z.regexes.integer` and `z.int()`. Neither exists in Zod 3. `.pipe()` does, so the shape of the fix is the same: check the string, convert it, check the number.
-
-#### Incorrect
-
-```typescript
-// BUG: parseInt("12abc") is 12, so "12abc" passes
-const LooseInt = z
-  .string()
-  .refine((val) => !Number.isNaN(Number.parseInt(val, 10)), { message: "Must be a numeric string" })
-  .transform((val) => Number.parseInt(val, 10))
-
-// @ts-expect-error z.regexes does not exist in Zod 3
-const Pattern = z.regexes.integer
-```
-
-#### Correct
-
-```typescript
-// GOOD: check the string, convert it, then check the number
-const StringToInt = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0))
-
-StringToInt.parse("42") // 42
-StringToInt.safeParse("12abc").success // false
-```
-
-#### Why
-
-`.regex()` gives an `invalid_string` issue with `validation: "regex"` for anything that is not all digits. `.transform(Number)` converts the survivors, and `.pipe()` validates the number with its own checks. `z.number().int()` is the Zod 3 integer check; it accepts integers outside the safe range, which Zod 4's `z.int()` rejects (V15). To report a failure from inside a transform, use `ctx.addIssue()` and `z.NEVER` (`v3/rules/refine-never-throw.md`).
-
-### Cross-Field Validation (Zod 3)
-
-`refine-cross-field` · **HIGH** · Refine the parent object and set path to the field that shows the error. In Zod 3 the parameter is message, and there is no `when`.
-
-Zod 4 form: `rules/refine-cross-field.md`.
-
-#### Problem
-
-A refinement on one field sees only that field. A rule that compares two fields belongs on the object, with `path` set so the issue lands on the right field. Zod 3 spells the message as `message`; Zod 4's `error` and `when` keys are not Zod 3 parameters.
-
-#### Incorrect
-
-```typescript
-// BUG: the refinement on confirm cannot see password
-const Form = z.object({
-  password: z.string().min(8),
-  confirm: z.string().refine((val) => val.length > 0, { message: "Passwords don't match" }),
-})
-
-const WithWhen = z
-  .object({ password: z.string(), confirm: z.string() })
-  // @ts-expect-error `when` is not a Zod 3 refinement parameter
-  .refine((d) => d.password === d.confirm, { message: "Passwords don't match", when: () => true })
-```
-
-#### Correct
-
-```typescript
-// GOOD: refine the object, and put the issue on confirm
-const Form = z
-  .object({
-    password: z.string().min(8),
-    confirm: z.string(),
-  })
-  .refine((data) => data.password === data.confirm, {
-    message: "Passwords don't match",
-    path: ["confirm"],
-  })
-
-// Several issues: .superRefine() with a path on each
-const DateRange = z
-  .object({ start: z.date(), end: z.date(), label: z.string() })
-  .superRefine((data, ctx) => {
-    if (data.end < data.start) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["end"], message: "End is before start" })
-    }
-    if (data.label.trim() === "") {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["label"], message: "Label is empty" })
-    }
-  })
-```
-
-#### Why
-
-`path` puts the issue under the field, so `error.flatten().fieldErrors.confirm` holds it and a form library shows it next to that input. The object refinement runs after a failed check on a field, so both issues are reported, and is skipped when a field has a type error (V16); Zod 4 behaves the same and adds `when` to run it earlier.
-
----
-
-## 4. Error Handling
-
-**Impact: HIGH**
-
-### Custom Error Messages (Zod 3)
-
-`error-custom-messages` · **HIGH** · Customize messages in Zod 3 with message, required_error, invalid_type_error and errorMap. The Zod 4 `error` parameter is not a Zod 3 parameter and is ignored.
-
-Zod 4 form: `rules/error-custom-messages.md`.
-
-#### Problem
-
-Zod 4 puts every customization under one `error` parameter. In Zod 3 that key is unknown: TypeScript rejects it, and plain JavaScript gets the default message (V4). Zod 3 has four parameters, each for one situation.
-
-#### Incorrect
-
-```typescript
-// BUG: `error` is a Zod 4 parameter; Zod 3 shows the default message
-// @ts-expect-error not a Zod 3 parameter
-const Age = z.number().min(18, { error: "Must be 18+" })
-```
-
-#### Correct
-
-```typescript
-// GOOD: message on a check, or the string alone
-const Age = z.number().min(18, { message: "Must be 18+" })
-const AgeShort = z.number().min(18, "Must be 18+")
-
-// GOOD: required_error for a missing value, invalid_type_error for a wrong type
-const Name = z.string({
-  required_error: "Name is required",
-  invalid_type_error: "Name must be a string",
-})
-
-// GOOD: an error map for anything else; return { message }, and ctx.defaultError to keep the default
-const Email = z.string({
-  errorMap: (issue, ctx) => {
-    if (issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined") {
-      return { message: "Email is required" }
-    }
-    return { message: ctx.defaultError }
-  },
-})
-```
-
-#### Why
-
-`message` names one check's text, `required_error` and `invalid_type_error` cover the two `invalid_type` cases on the schema, and `errorMap` sees every issue. An error map returns `{ message }`; `ctx.defaultError` is the message the lower-priority map produced. Precedence in Zod 3, highest first: the map passed to `.parse()`, the schema's map or parameters, `z.setErrorMap()`, the default (V5). Zod 4 reverses the first two.
-
-### Error Formatting Functions (Zod 3)
-
-`error-formatting` · **HIGH** · Use error.flatten() for flat forms and error.format() for nested data in Zod 3. The top-level z.flattenError(), z.treeifyError() and z.prettifyError() do not exist.
-
-Zod 4 form: `rules/error-formatting.md`.
-
-#### Problem
-
-Zod 4 formats an error with top-level functions and deprecates the methods. Zod 3 has only the methods.
-
-#### Incorrect
-
-```typescript
-const Signup = z.object({ email: z.string().email(), age: z.number().min(18) })
-
-const result = Signup.safeParse(data)
-if (!result.success) {
-  // @ts-expect-error z.flattenError() does not exist in Zod 3
-  const flat = z.flattenError(result.error)
-}
-```
-
-#### Correct
-
-```typescript
-const Signup = z.object({
-  email: z.string().email(),
-  address: z.object({ zip: z.string().length(5) }),
-})
-
-const result = Signup.safeParse(data)
-if (!result.success) {
-  // flat forms: { formErrors: string[], fieldErrors: { email?: string[], address?: string[] } }
-  const flat = result.error.flatten()
-  flat.fieldErrors.email // e.g. ["Invalid email"]
-
-  // nested data: { _errors: string[], email?: { _errors: string[] }, address?: { _errors: [], zip?: { _errors: string[] } } }
-  const tree = result.error.format()
-  tree.address?.zip?._errors
-
-  // logs: the issues as JSON
-  const text = result.error.message
-}
-```
-
-#### Why
-
-| Zod 3 | Output | Zod 4 |
-|-------|--------|-------|
-| `error.flatten()` | `{ formErrors, fieldErrors }` | `z.flattenError(error)` |
-| `error.format()` | nested object with `_errors` at each level | `z.treeifyError(error)`, with `errors`, `properties`, `items` |
-| `error.message` | the issues as pretty-printed JSON | `z.prettifyError(error)`, one line per issue |
-
-`.flatten()` and `.format()` keep working after a move to `zod/v4` as deprecated methods, so a file can migrate in two steps.
-
-### Issues Carry No Input (Zod 3)
-
-`error-input-security` · **HIGH** · Zod 3 has no reportInput option and never puts the input value on an issue. The leak risk is the body you log beside the issues; log the flattened field errors only.
-
-Zod 4 form: `rules/error-input-security.md`.
-
-#### Problem
-
-Zod 4 adds `reportInput`, which copies the raw input onto every issue, and the rule says never to enable it in production. Zod 3 has no such option: an issue carries `code`, `path`, `message` and code-specific fields such as `expected`, `received` and `validation`, and `received` is a type name, not the value (V7). The exposure in Zod 3 comes from logging the request body next to the issues.
-
-#### Incorrect
-
-```typescript
-const UserSchema = z.object({ email: z.string().email(), password: z.string().min(12) })
-
-app.post("/register", (req, res) => {
-  // @ts-expect-error reportInput is not a Zod 3 parse option
-  const result = UserSchema.safeParse(req.body, { reportInput: true })
-  if (!result.success) {
-    // BUG: the body carries the password; the issues did not
-    logger.error("validation failed", { body: req.body, issues: result.error.issues })
-    res.status(400).json({ errors: result.error.issues })
-  }
-})
-```
-
-#### Correct
-
-```typescript
-app.post("/register", (req, res) => {
-  const result = UserSchema.safeParse(req.body)
-  if (!result.success) {
-    const flat = result.error.flatten()
-    logger.warn("validation_failed", { path: req.path, fieldErrors: flat.fieldErrors })
-    res.status(400).json({ errors: flat.fieldErrors })
-  }
-})
-```
-
-#### Why
-
-`fieldErrors` holds messages keyed by field and nothing from the input. A `custom` issue carries whatever `params` the refinement put there, so keep secrets out of `params` too. After a move to `zod/v4`, the Zod 4 rule applies: leave `reportInput` off outside development.
-
----
-
-## 5. Performance & Composition
-
-**Impact: MEDIUM**
-
-### Spread Over Extend for Large Schemas (Zod 3)
-
-`perf-extend-spread` · **MEDIUM** · Use spread syntax with .shape over chained .extend() or .merge() for large schemas in Zod 3; .safeExtend() does not exist.
-
-Zod 4 form: `rules/perf-extend-spread.md`.
-
-#### Problem
-
-Chained `.extend()` calls make TypeScript resolve one intermediate type per call. Zod 3 also has `.merge()`, which takes another object schema; Zod 4 deprecates it in favour of `.extend()` and adds `.safeExtend()`, which Zod 3 does not have.
-
-#### Incorrect
-
-```typescript
-// BAD: each call creates a type for TypeScript to resolve
-const Base = z.object({ id: z.string(), created: z.date() })
-const WithName = Base.extend({ name: z.string() })
-const WithEmail = WithName.merge(z.object({ email: z.string().email() }))
-const WithRole = WithEmail.extend({ role: z.enum(["admin", "user"]) })
-```
-
-#### Correct
-
-```typescript
-const Base = z.object({ id: z.string(), created: z.date() })
-const Extra = { name: z.string(), email: z.string().email(), role: z.enum(["admin", "user"]) }
-
-// GOOD: one z.object() with spread — one type instantiation
-const Full = z.object({ ...Base.shape, ...Extra })
-
-// Two existing schemas: spread both shapes
-const Contact = z.object({ phone: z.string() })
-const Merged = z.object({ ...Base.shape, ...Contact.shape })
-```
-
-#### Why
-
-Spreading `.shape` into one `z.object()` is the form the migration guide recommends for compile time, and it is the one form that reads the same in Zod 3 and Zod 4. `.extend()` is fine for a one-off addition. `.merge()` compiles in Zod 3 and as a deprecated method in Zod 4; writing the spread now saves the rewrite.
-
-### Reuse Schemas with Composition (Zod 3)
-
-`perf-reuse-schemas` · **MEDIUM** · Define schemas once in Zod 3 and derive variants with .pick(), .omit(), .partial() and .required(); .deepPartial() is a method, and .exactPartial() does not exist.
-
-Zod 4 form: `rules/perf-reuse-schemas.md`.
-
-#### Problem
-
-Duplicated field definitions drift. The derivation methods are the same in both versions, with two differences: Zod 3 has `.deepPartial()` as a method, which Zod 4 removes, and Zod 3 has no `.exactPartial()`.
-
-#### Incorrect
-
-```typescript
-// BAD: fields duplicated across schemas
-const UserCreate = z.object({ name: z.string(), email: z.string().email(), password: z.string().min(8) })
-const UserUpdate = z.object({ name: z.string().optional(), email: z.string().email().optional() })
-
-const User = z.object({ id: z.string(), name: z.string() })
-// @ts-expect-error .exactPartial() does not exist in Zod 3
-const Patch = User.exactPartial()
-```
-
-#### Correct
-
-```typescript
-const User = z.object({
-  id: z.string(),
-  name: z.string(),
-  email: z.string().email(),
-  password: z.string().min(8),
-  createdAt: z.date(),
-})
-
-const UserCreate = User.omit({ id: true, createdAt: true })
-const UserUpdate = User.pick({ name: true, email: true }).partial()
-const UserResponse = User.omit({ password: true })
-```
-
-#### Why
-
-`.pick()`, `.omit()`, `.partial()` and `.required()` derive from one base, so a change propagates. `.partial()` makes every key optional and accepts an explicit `undefined`; Zod 4's `.exactPartial()` makes the key omittable only. Zod 3's `.deepPartial()` method makes nested objects partial too, and its own typings already mark it deprecated; Zod 4 removes the method and, since 4.5, offers the function `z.deepPartial(schema)` instead (`rules/perf-reuse-schemas.md`).
-
----
-
-## 6. v4 Migration
-
-**Impact: MEDIUM**
-
-### String Formats Are Methods (Zod 3)
-
-`migrate-string-formats` · **MEDIUM** · In a Zod 3 file the string formats are methods on z.string(): .email(), .url(), .uuid(), .ip(), .cidr(), .datetime(). The top-level z.email() form does not exist until the file imports zod/v4.
-
-Zod 4 form: `rules/migrate-string-formats.md`, whose "Incorrect" block is the correct Zod 3 code.
-
-#### Problem
-
-Zod 4 moves the string formats to top-level functions and deprecates the method forms. A Zod 3 file has only the methods; `z.email()` is not a function there.
-
-#### Incorrect
-
-```typescript
-// @ts-expect-error z.email() does not exist in Zod 3
-const Email = z.email()
-```
-
-#### Correct
-
-```typescript
-const Email = z.string().email()
-const Url = z.string().url()
-const Uuid = z.string().uuid()
-const Cuid2 = z.string().cuid2()
-const Ulid = z.string().ulid()
-const Ip = z.string().ip() // v4 or v6; { version: "v4" } for one
-const Cidr = z.string().cidr()
-const Emoji = z.string().emoji()
-const Base64 = z.string().base64()
-const IsoDate = z.string().date()
-const IsoDateTime = z.string().datetime() // "Z" only by default; { offset: true } accepts +02:00
-const IsoDateTimeWhole = z.string().datetime({ precision: 0 }) // rejects fractional seconds; still accepts a time without seconds
-```
-
-#### Why
-
-The method forms are the Zod 3 API. They keep compiling after a move to `zod/v4` as deprecated methods, so the rewrite to `z.email()` can follow the move. Two checks are looser in Zod 3 than their Zod 4 equivalents: `.datetime()` accepts a time without seconds, and `.uuid()` accepts any variant bits (V15); `.ip()` and `.cidr()` accept both address families, where Zod 4 splits them into `z.ipv4()`, `z.ipv6()`, `z.cidrv4()` and `z.cidrv6()`.
-
-### TypeScript Enums Use z.nativeEnum() (Zod 3)
-
-`migrate-native-enum` · **MEDIUM** · In a Zod 3 file pass a TypeScript enum to z.nativeEnum(). z.enum() takes a string array only; z.enum(TSEnum) fails to compile and throws at runtime.
-
-Zod 4 form: `rules/migrate-native-enum.md`, whose "Incorrect" block is the correct Zod 3 code.
-
-#### Problem
-
-Zod 4 overloads `z.enum()` to take a TypeScript enum and deprecates `z.nativeEnum()`. In Zod 3 `z.enum()` takes a string array only. Passing an enum object fails to compile; in JavaScript the schema builds and the first parse throws a `TypeError` (V14).
-
-#### Incorrect
-
-```typescript
-enum Role {
-  Admin = "admin",
-  User = "user",
-}
-
-// @ts-expect-error z.enum() takes a string array in Zod 3; in JavaScript the first parse throws TypeError
-const RoleSchema = z.enum(Role)
-```
-
-#### Correct
-
-```typescript
-enum Role {
-  Admin = "admin",
-  User = "user",
-}
-
-const RoleSchema = z.nativeEnum(Role)
-
-// a string array, inline or `as const`
-const StatusSchema = z.enum(["active", "inactive", "pending"])
-
-// .enum, .Enum and .Values all give the enum-like object in Zod 3; .enum is the one Zod 4 keeps
-StatusSchema.enum.active // "active"
-const Open = StatusSchema.exclude(["inactive"])
-```
-
-#### Why
-
-`z.nativeEnum()` reads the enum's values, string or numeric, and infers the enum type. It keeps working after a move to `zod/v4` as a deprecated function. Read `.enum` rather than `.Enum` or `.Values`: the migration guide removes the last two, and `.enum` is identical in Zod 3.
-
-### The Four Error Parameters (Zod 3)
-
-`migrate-error-api` · **MEDIUM** · In a Zod 3 file message, required_error, invalid_type_error and errorMap are the error API. The Zod 4 `error` parameter does not exist; an error map returns { message }.
-
-Zod 4 form: `rules/migrate-error-api.md`, whose "Incorrect" block is the correct Zod 3 code.
-
-#### Problem
-
-Zod 4 replaces four parameters with `error`, and an error map returns a string. A Zod 3 file keeps the four, and its maps return `{ message }`.
-
-#### Incorrect
-
-```typescript
-// @ts-expect-error `error` is not a Zod 3 parameter; the default message appears at runtime
-const email = z.string().email({ error: "Bad email" })
-```
-
-#### Correct
-
-```typescript
-// a check: message, or the string alone
-const age = z.number().min(18, { message: "Must be 18 or older" })
-const ageShort = z.number().min(18, "Must be 18 or older")
-
-// a schema: required_error and invalid_type_error
-const name = z.string({ required_error: "Required", invalid_type_error: "Must be text" })
-
-// a map: receives the issue and ctx, returns { message }
-const email = z.string({
-  errorMap: (issue, ctx) =>
-    issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined"
-      ? { message: "Email is required" }
-      : { message: ctx.defaultError },
-})
-
-// a global map, lowest priority above the default
-z.setErrorMap((issue, ctx) => {
-  if (issue.code === z.ZodIssueCode.too_small) return { message: `Minimum is ${issue.minimum}` }
-  return { message: ctx.defaultError }
-})
-```
-
-#### Why
-
-When the file moves to `zod/v4`: `message` keeps compiling as a deprecated parameter; `required_error`, `invalid_type_error` and `errorMap` are rejected by TypeScript and ignored at runtime, so they are the first thing to rewrite, into one `error` function that reads `issue.input === undefined` for the missing case. Precedence also flips: in Zod 3 a map passed to `.parse()` wins over the schema's (V5); in Zod 4 the schema's wins.
-
----
-
-## 7. Advanced Patterns
-
-**Impact: MEDIUM**
-
-### One Schema per Direction (Zod 3)
-
-`pattern-codecs` · **MEDIUM** · Zod 3 has no z.codec(). Write a decode schema and an encode schema as a pair, and keep them next to each other so they stay inverse.
-
-Zod 4 form: `rules/pattern-codecs.md`.
-
-#### Problem
-
-`.transform()` is one-way. Zod 4 adds `z.codec()` with `decode` and `encode`. Zod 3 has no codec and no `.encode()`, so the two directions are two schemas.
-
-#### Incorrect
-
-```typescript
-// BAD: parsing works, and nothing converts back for the API response
-const DateField = z.string().datetime().transform((s) => new Date(s))
-
-// @ts-expect-error z.codec() does not exist in Zod 3
-const Codec = z.codec(z.string(), z.date(), { decode: (s: string) => new Date(s), encode: (d: Date) => d.toISOString() })
-```
-
-#### Correct
-
-```typescript
-// GOOD: a pair, declared together
-const DateFromIso = z.string().datetime().transform((s) => new Date(s))
-const IsoFromDate = z.date().transform((d) => d.toISOString())
-
-const parsed = DateFromIso.parse("2024-01-01T00:00:00Z") // Date
-const serialized = IsoFromDate.parse(parsed) // "2024-01-01T00:00:00.000Z"
-
-// A round trip through both halves is the test that keeps them inverse
-const roundTrip = (iso: string) => IsoFromDate.parse(DateFromIso.parse(iso))
-```
-
-#### Why
-
-Each half validates its own input: `DateFromIso` rejects a bad ISO string, `IsoFromDate` rejects a non-`Date`. Declaring them side by side, and testing the round trip, is what `z.codec()` gives for free in Zod 4. When the file moves to `zod/v4`, the pair collapses into one `z.codec(z.iso.datetime(), z.date(), { decode, encode })`.
-
-### Pipe for Staged Parsing (Zod 3)
-
-`pattern-pipe` · **MEDIUM** · Use .pipe() in Zod 3 to chain stages: check the string, coerce the number, validate the range. z.regexes and z.int() do not exist; use a regex literal and z.number().int().
-
-Zod 4 form: `rules/pattern-pipe.md`.
-
-#### Problem
-
-A single transform that throws on every failure bypasses Zod's issues. `.pipe()` exists in Zod 3 (V17) and feeds one schema's output into the next, so each stage reports its own issue.
-
-#### Incorrect
-
-```typescript
-// BAD: everything in one transform, and throws escape safeParse()
-const PortNumber = z.string().transform((val) => {
-  const n = parseInt(val, 10)
-  if (isNaN(n)) throw new Error("Not a number")
-  if (n < 1 || n > 65535) throw new Error("Invalid port")
-  return n
-})
-```
-
-#### Correct
-
-```typescript
-// GOOD: staged parsing with pipe
-const PortNumber = z
-  .string()
-  .pipe(z.coerce.number()) // stage 1: string → number
-  .pipe(z.number().int().min(1).max(65535)) // stage 2: validate the range
-
-PortNumber.parse("8080") // 8080
-PortNumber.safeParse("abc").success // false: stage 1 fails
-PortNumber.safeParse("99999").success // false: stage 2 fails
-
-// Decimal digits only: check the string first
-const StrictPort = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(65535))
-```
-
-#### Why
-
-`z.coerce.number()` accepts whatever `Number()` accepts, so `"0x50"` becomes 80 and `" 80 "` becomes 80 (V18); the regex stage removes those when only decimal digits are valid. `z.number().int()` is the Zod 3 integer check. After a move to `zod/v4`, `z.int()` and `z.regexes.integer` replace the two.
-
----
-
-## 8. Architecture & Boundaries
+## 3. Architecture & Boundaries
 
 **Impact: CRITICAL/HIGH**
 
@@ -1251,7 +637,7 @@ Co-location makes ownership clear: a route and its schemas change together. Doma
 
 ### Evolve Schemas Without Breaking Consumers (Zod 3)
 
-`arch-schema-versioning` · **MEDIUM** · Use additive changes for non-breaking evolution in Zod 3 too. New fields use .optional(); never remove a required field without a major version bump.
+`arch-schema-versioning` · **HIGH** · In Zod 3 too, decide whether a schema parses input or describes output before calling a change safe. Additive changes are safe for input, and a new union member or a loosened bound breaks output readers.
 
 Zod 4 form: `rules/arch-schema-versioning.md`. The rule is the same; the email format is the Zod 3 method.
 
@@ -1295,25 +681,335 @@ type UserV2 = z.infer<typeof UserV2>
 
 #### Decision Table: Schema Changes
 
-| Change | Breaking? | Safe Approach |
-|--------|-----------|---------------|
-| Add optional field | No | `.optional()` — old data still parses |
-| Add required field | **Yes** | Make optional first, require in the next major |
-| Remove field | **Yes** | Deprecate first, remove in the next major |
-| Tighten constraint | **Yes** | Previously valid data now fails |
-| Loosen constraint | No | Existing data still valid |
-| Rename field | **Yes** | Add the new name as optional, keep the old, migrate |
-| Change type | **Yes** | New field with a new name, deprecate the old |
-| Add union member | No | Existing data still matches |
-| Remove union member | **Yes** | Existing data with that value fails |
+Whether a change breaks depends on which way the data flows. An **input** schema parses what callers send you (a request body, a form, a message you consume): it breaks when data that used to pass now fails. An **output** schema describes what you send (a response, an event you publish): it breaks when a consumer meets a shape or value it does not handle.
+
+| Change | Input schema | Output schema | Safe approach |
+|--------|--------------|---------------|---------------|
+| Add optional field | No | No | `.optional()`: old data still parses, readers ignore it |
+| Add required field | **Yes**: old payloads fail | No for readers | Input: optional first, required in the next major |
+| Remove field | No: old payloads still parse, the key is stripped | **Yes**: readers get `undefined` | Deprecate first, remove in the next major |
+| Tighten constraint (e.g., min 1 → min 5) | **Yes**: valid data now fails | No | Input: announce, then tighten in the next major |
+| Loosen constraint (e.g., min 5 → min 1) | No | **Yes**: readers relying on the bound break | Output: treat it as a major change |
+| Rename field | **Yes** | **Yes** | Add the new name, keep the old one, migrate |
+| Change type (e.g., string → number) | **Yes** | **Yes** | New field with a new name, deprecate the old |
+| Add union or enum member | No | **Yes**: an exhaustive `switch` meets a value it has no case for | Output: ship readers that handle unknown values first |
+| Remove union or enum member | **Yes**: data with that value fails | No | Input: deprecate the value first |
 
 #### Why
 
-A schema is a runtime contract, and changing it has the same effect as changing an API. Additive changes are safe; subtractive ones need a coordinated migration. One Zod 3 point to remember here: `.default()` on a new field parses the default value (V9), so a default that fails the field's own checks breaks every old payload at once.
+A schema is a runtime contract, and changing it has the same effect as changing an API. For an input schema, additive changes are safe and subtractive ones need a coordinated migration; for an output schema a new union member or a loosened bound breaks readers (see the table). One Zod 3 point to remember here: `.default()` on a new field parses the default value (V9), so a default that fails the field's own checks breaks every old payload at once.
 
 ---
 
-## 9. Observability
+## 4. Refinements & Transforms
+
+**Impact: HIGH**
+
+### Never Throw in Refinements (Zod 3)
+
+`refine-never-throw` · **HIGH** · Refinement and transform functions must never throw in Zod 3 either. Return false from .refine(), call ctx.addIssue() in .superRefine() and in a transform, and return z.NEVER from a failed transform.
+
+Zod 4 form: `rules/refine-never-throw.md`.
+
+#### Problem
+
+An exception thrown inside `.refine()` or `.transform()` escapes `safeParse()` as a plain `Error` in Zod 3 as in Zod 4 (V16). Zod 4 reports a transform failure by pushing onto `ctx.issues`; a Zod 3 transform context has no `issues` array, only `addIssue()` and `path`.
+
+#### Incorrect
+
+```typescript
+// BUG: the throw escapes safeParse()
+const PositiveNumber = z.number().refine((n) => {
+  if (n <= 0) throw new Error("Must be positive")
+  return true
+})
+
+// BUG: ctx.issues does not exist in Zod 3
+const NumericText = z.string().transform((val, ctx) => {
+  const n = Number(val)
+  // @ts-expect-error Zod 3's RefinementCtx has addIssue() and path, no issues
+  if (Number.isNaN(n)) ctx.issues.push({ code: "custom", message: "Not a number" })
+  return n
+})
+```
+
+#### Correct
+
+```typescript
+// GOOD: .refine() returns a boolean; message is the Zod 3 parameter
+const PositiveNumber = z.number().refine((n) => n > 0, { message: "Must be positive" })
+
+// GOOD: .superRefine() adds several issues through ctx
+const Password = z.string().superRefine((val, ctx) => {
+  if (val.length < 8) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Password must be at least 8 characters" })
+  }
+  if (!/[A-Z]/.test(val)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Password must contain an uppercase letter" })
+  }
+})
+
+// GOOD: a transform reports with ctx.addIssue() and returns z.NEVER
+const NumericString = z.string().transform((val, ctx) => {
+  const n = Number(val)
+  if (Number.isNaN(n)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Not a number" })
+    return z.NEVER
+  }
+  return n
+})
+```
+
+#### Why
+
+Both `.superRefine()` and `.transform()` receive a `RefinementCtx` in Zod 3, with `addIssue()` and `path`. `z.ZodIssueCode.custom` is the code for a hand-written issue, and `z.NEVER` is the return value that says the transform produced nothing. Zod 4 keeps `ctx.addIssue()` in `.superRefine()`, replaces it in transforms with `ctx.issues.push()`, and drops `ctx.path`.
+
+### Refine for Validation, Transform for Conversion (Zod 3)
+
+`refine-vs-transform` · **HIGH** · In Zod 3 check a numeric string with a regex literal, convert with .transform(Number), and validate the number with .pipe(z.number().int()). z.regexes and z.int() do not exist.
+
+Zod 4 form: `rules/refine-vs-transform.md`.
+
+#### Problem
+
+The Zod 4 rule uses `z.regexes.integer` and `z.int()`. Neither exists in Zod 3. `.pipe()` does, so the shape of the fix is the same: check the string, convert it, check the number.
+
+#### Incorrect
+
+```typescript
+// BUG: parseInt("12abc") is 12, so "12abc" passes
+const LooseInt = z
+  .string()
+  .refine((val) => !Number.isNaN(Number.parseInt(val, 10)), { message: "Must be a numeric string" })
+  .transform((val) => Number.parseInt(val, 10))
+
+// @ts-expect-error z.regexes does not exist in Zod 3
+const Pattern = z.regexes.integer
+```
+
+#### Correct
+
+```typescript
+// GOOD: check the string, convert it, then check the number
+const StringToInt = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0))
+
+StringToInt.parse("42") // 42
+StringToInt.safeParse("12abc").success // false
+```
+
+#### Why
+
+`.regex()` gives an `invalid_string` issue with `validation: "regex"` for anything that is not all digits. `.transform(Number)` converts the survivors, and `.pipe()` validates the number with its own checks. `z.number().int()` is the Zod 3 integer check; it accepts integers outside the safe range, which Zod 4's `z.int()` rejects (V15). To report a failure from inside a transform, use `ctx.addIssue()` and `z.NEVER` (`v3/rules/refine-never-throw.md`).
+
+### Cross-Field Validation (Zod 3)
+
+`refine-cross-field` · **HIGH** · Refine the parent object and set path to the field that shows the error. In Zod 3 the parameter is message, and there is no `when`.
+
+Zod 4 form: `rules/refine-cross-field.md`.
+
+#### Problem
+
+A refinement on one field sees only that field. A rule that compares two fields belongs on the object, with `path` set so the issue lands on the right field. Zod 3 spells the message as `message`; Zod 4's `error` and `when` keys are not Zod 3 parameters.
+
+#### Incorrect
+
+```typescript
+// BUG: the refinement on confirm cannot see password
+const Form = z.object({
+  password: z.string().min(8),
+  confirm: z.string().refine((val) => val.length > 0, { message: "Passwords don't match" }),
+})
+
+const WithWhen = z
+  .object({ password: z.string(), confirm: z.string() })
+  // @ts-expect-error `when` is not a Zod 3 refinement parameter
+  .refine((d) => d.password === d.confirm, { message: "Passwords don't match", when: () => true })
+```
+
+#### Correct
+
+```typescript
+// GOOD: refine the object, and put the issue on confirm
+const Form = z
+  .object({
+    password: z.string().min(8),
+    confirm: z.string(),
+  })
+  .refine((data) => data.password === data.confirm, {
+    message: "Passwords don't match",
+    path: ["confirm"],
+  })
+
+// Several issues: .superRefine() with a path on each
+const DateRange = z
+  .object({ start: z.date(), end: z.date(), label: z.string() })
+  .superRefine((data, ctx) => {
+    if (data.end < data.start) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["end"], message: "End is before start" })
+    }
+    if (data.label.trim() === "") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["label"], message: "Label is empty" })
+    }
+  })
+```
+
+#### Why
+
+`path` puts the issue under the field, so `error.flatten().fieldErrors.confirm` holds it and a form library shows it next to that input. The object refinement runs after a failed check on a field, so both issues are reported, and is skipped when a field has a type error (V16); Zod 4 behaves the same and adds `when` to run it earlier.
+
+---
+
+## 5. Error Handling
+
+**Impact: HIGH**
+
+### Custom Error Messages (Zod 3)
+
+`error-custom-messages` · **HIGH** · Customize messages in Zod 3 with message, required_error, invalid_type_error and errorMap. The Zod 4 `error` parameter is not a Zod 3 parameter and is ignored.
+
+Zod 4 form: `rules/error-custom-messages.md`.
+
+#### Problem
+
+Zod 4 puts every customization under one `error` parameter. In Zod 3 that key is unknown: TypeScript rejects it, and plain JavaScript gets the default message (V4). Zod 3 has four parameters, each for one situation.
+
+#### Incorrect
+
+```typescript
+// BUG: `error` is a Zod 4 parameter; Zod 3 shows the default message
+// @ts-expect-error not a Zod 3 parameter
+const Age = z.number().min(18, { error: "Must be 18+" })
+```
+
+#### Correct
+
+```typescript
+// GOOD: message on a check, or the string alone
+const Age = z.number().min(18, { message: "Must be 18+" })
+const AgeShort = z.number().min(18, "Must be 18+")
+
+// GOOD: required_error for a missing value, invalid_type_error for a wrong type
+const Name = z.string({
+  required_error: "Name is required",
+  invalid_type_error: "Name must be a string",
+})
+
+// GOOD: an error map for anything else; return { message }, and ctx.defaultError to keep the default
+const Email = z.string({
+  errorMap: (issue, ctx) => {
+    if (issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined") {
+      return { message: "Email is required" }
+    }
+    return { message: ctx.defaultError }
+  },
+})
+```
+
+#### Why
+
+`message` names one check's text, `required_error` and `invalid_type_error` cover the two `invalid_type` cases on the schema, and `errorMap` sees every issue. An error map returns `{ message }`; `ctx.defaultError` is the message the lower-priority map produced. Precedence in Zod 3, highest first: the map passed to `.parse()`, the schema's map or parameters, `z.setErrorMap()`, the default (V5). Zod 4 reverses the first two.
+
+### Error Formatting Functions (Zod 3)
+
+`error-formatting` · **HIGH** · Use error.flatten() for flat forms and error.format() for nested data in Zod 3. The top-level z.flattenError(), z.treeifyError() and z.prettifyError() do not exist.
+
+Zod 4 form: `rules/error-formatting.md`.
+
+#### Problem
+
+Zod 4 formats an error with top-level functions and deprecates the methods. Zod 3 has only the methods.
+
+#### Incorrect
+
+```typescript
+const Signup = z.object({ email: z.string().email(), age: z.number().min(18) })
+
+const result = Signup.safeParse(data)
+if (!result.success) {
+  // @ts-expect-error z.flattenError() does not exist in Zod 3
+  const flat = z.flattenError(result.error)
+}
+```
+
+#### Correct
+
+```typescript
+const Signup = z.object({
+  email: z.string().email(),
+  address: z.object({ zip: z.string().length(5) }),
+})
+
+const result = Signup.safeParse(data)
+if (!result.success) {
+  // flat forms: { formErrors: string[], fieldErrors: { email?: string[], address?: string[] } }
+  const flat = result.error.flatten()
+  flat.fieldErrors.email // e.g. ["Invalid email"]
+
+  // nested data: { _errors: string[], email?: { _errors: string[] }, address?: { _errors: [], zip?: { _errors: string[] } } }
+  const tree = result.error.format()
+  tree.address?.zip?._errors
+
+  // logs: the issues as JSON
+  const text = result.error.message
+}
+```
+
+#### Why
+
+| Zod 3 | Output | Zod 4 |
+|-------|--------|-------|
+| `error.flatten()` | `{ formErrors, fieldErrors }` | `z.flattenError(error)` |
+| `error.format()` | nested object with `_errors` at each level | `z.treeifyError(error)`, with `errors`, `properties`, `items` |
+| `error.message` | the issues as pretty-printed JSON | `z.prettifyError(error)`, one line per issue |
+
+`.flatten()` and `.format()` keep working after a move to `zod/v4` as deprecated methods, so a file can migrate in two steps.
+
+### Issues Carry No Input (Zod 3)
+
+`error-input-security` · **HIGH** · Zod 3 has no reportInput option and never puts the input value on an issue. The leak risk is the body you log beside the issues; log the flattened field errors only.
+
+Zod 4 form: `rules/error-input-security.md`.
+
+#### Problem
+
+Zod 4 adds `reportInput`, which copies the raw input onto every issue, and the rule says never to enable it in production. Zod 3 has no such option: an issue carries `code`, `path`, `message` and code-specific fields such as `expected`, `received` and `validation`, and `received` is a type name, not the value (V7). The exposure in Zod 3 comes from logging the request body next to the issues.
+
+#### Incorrect
+
+```typescript
+const UserSchema = z.object({ email: z.string().email(), password: z.string().min(12) })
+
+app.post("/register", (req, res) => {
+  // @ts-expect-error reportInput is not a Zod 3 parse option
+  const result = UserSchema.safeParse(req.body, { reportInput: true })
+  if (!result.success) {
+    // BUG: the body carries the password; the issues did not
+    logger.error("validation failed", { body: req.body, issues: result.error.issues })
+    res.status(400).json({ errors: result.error.issues })
+  }
+})
+```
+
+#### Correct
+
+```typescript
+app.post("/register", (req, res) => {
+  const result = UserSchema.safeParse(req.body)
+  if (!result.success) {
+    const flat = result.error.flatten()
+    logger.warn("validation_failed", { path: req.path, fieldErrors: flat.fieldErrors })
+    res.status(400).json({ errors: flat.fieldErrors })
+  }
+})
+```
+
+#### Why
+
+`fieldErrors` holds messages keyed by field and nothing from the input. A `custom` issue carries whatever `params` the refinement put there, so keep secrets out of `params` too. After a move to `zod/v4`, the Zod 4 rule applies: leave `reportInput` off outside development.
+
+---
+
+## 6. Observability
 
 **Impact: HIGH/MEDIUM**
 
@@ -1428,6 +1124,312 @@ app.post("/api/orders", (req, res) => {
 #### Why
 
 `z.ZodTypeAny` is Zod 3's "any schema" bound; the migration guide replaces it with `z.ZodType` in Zod 4. `z.SafeParseReturnType<Input, Output>` names the result so callers keep the discriminated union. The metrics read the same in both versions: attempts, failures, and failures per field from the flattened errors.
+
+---
+
+## 7. Performance & Composition
+
+**Impact: MEDIUM**
+
+### Spread Over Extend for Large Schemas (Zod 3)
+
+`perf-extend-spread` · **MEDIUM** · Use spread syntax with .shape over chained .extend() or .merge() for large schemas in Zod 3; .safeExtend() does not exist.
+
+Zod 4 form: `rules/perf-extend-spread.md`.
+
+#### Problem
+
+Chained `.extend()` calls make TypeScript resolve one intermediate type per call. Zod 3 also has `.merge()`, which takes another object schema; Zod 4 deprecates it in favour of `.extend()` and adds `.safeExtend()`, which Zod 3 does not have.
+
+#### Incorrect
+
+```typescript
+// BAD: each call creates a type for TypeScript to resolve
+const Base = z.object({ id: z.string(), created: z.date() })
+const WithName = Base.extend({ name: z.string() })
+const WithEmail = WithName.merge(z.object({ email: z.string().email() }))
+const WithRole = WithEmail.extend({ role: z.enum(["admin", "user"]) })
+```
+
+#### Correct
+
+```typescript
+const Base = z.object({ id: z.string(), created: z.date() })
+const Extra = { name: z.string(), email: z.string().email(), role: z.enum(["admin", "user"]) }
+
+// GOOD: one z.object() with spread — one type instantiation
+const Full = z.object({ ...Base.shape, ...Extra })
+
+// Two existing schemas: spread both shapes
+const Contact = z.object({ phone: z.string() })
+const Merged = z.object({ ...Base.shape, ...Contact.shape })
+```
+
+#### Why
+
+Spreading `.shape` into one `z.object()` is the form the migration guide recommends for compile time, and it is the one form that reads the same in Zod 3 and Zod 4. `.extend()` is fine for a one-off addition. `.merge()` compiles in Zod 3 and as a deprecated method in Zod 4; writing the spread now saves the rewrite.
+
+### Reuse Schemas with Composition (Zod 3)
+
+`perf-reuse-schemas` · **MEDIUM** · Define schemas once in Zod 3 and derive variants with .pick(), .omit(), .partial() and .required(); .deepPartial() is a method, and .exactPartial() does not exist.
+
+Zod 4 form: `rules/perf-reuse-schemas.md`.
+
+#### Problem
+
+Duplicated field definitions drift. The derivation methods are the same in both versions, with two differences: Zod 3 has `.deepPartial()` as a method, which Zod 4 removes, and Zod 3 has no `.exactPartial()`.
+
+#### Incorrect
+
+```typescript
+// BAD: fields duplicated across schemas
+const UserCreate = z.object({ name: z.string(), email: z.string().email(), password: z.string().min(8) })
+const UserUpdate = z.object({ name: z.string().optional(), email: z.string().email().optional() })
+
+const User = z.object({ id: z.string(), name: z.string() })
+// @ts-expect-error .exactPartial() does not exist in Zod 3
+const Patch = User.exactPartial()
+```
+
+#### Correct
+
+```typescript
+const User = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string().email(),
+  password: z.string().min(8),
+  createdAt: z.date(),
+})
+
+const UserCreate = User.omit({ id: true, createdAt: true })
+const UserUpdate = User.pick({ name: true, email: true }).partial()
+const UserResponse = User.omit({ password: true })
+```
+
+#### Why
+
+`.pick()`, `.omit()`, `.partial()` and `.required()` derive from one base, so a change propagates. `.partial()` makes every key optional and accepts an explicit `undefined`; Zod 4's `.exactPartial()` makes the key omittable only. Zod 3's `.deepPartial()` method makes nested objects partial too, and its own typings already mark it deprecated; Zod 4 removes the method and, since 4.5, offers the function `z.deepPartial(schema)` instead (`rules/perf-reuse-schemas.md`).
+
+---
+
+## 8. v4 Migration
+
+**Impact: MEDIUM**
+
+### String Formats Are Methods (Zod 3)
+
+`migrate-string-formats` · **MEDIUM** · In a Zod 3 file the string formats are methods on z.string(): .email(), .url(), .uuid(), .ip(), .cidr(), .datetime(). The top-level z.email() form does not exist until the file imports zod/v4.
+
+Zod 4 form: `rules/migrate-string-formats.md`, whose "Incorrect" block is the correct Zod 3 code.
+
+#### Problem
+
+Zod 4 moves the string formats to top-level functions and deprecates the method forms. A Zod 3 file has only the methods; `z.email()` is not a function there.
+
+#### Incorrect
+
+```typescript
+// @ts-expect-error z.email() does not exist in Zod 3
+const Email = z.email()
+```
+
+#### Correct
+
+```typescript
+const Email = z.string().email()
+const Url = z.string().url()
+const Uuid = z.string().uuid()
+const Cuid2 = z.string().cuid2()
+const Ulid = z.string().ulid()
+const Ip = z.string().ip() // v4 or v6; { version: "v4" } for one
+const Cidr = z.string().cidr()
+const Emoji = z.string().emoji()
+const Base64 = z.string().base64()
+const IsoDate = z.string().date()
+const IsoDateTime = z.string().datetime() // "Z" only by default; { offset: true } accepts +02:00
+const IsoDateTimeWhole = z.string().datetime({ precision: 0 }) // rejects fractional seconds; still accepts a time without seconds
+```
+
+#### Why
+
+The method forms are the Zod 3 API. They keep compiling after a move to `zod/v4` as deprecated methods, so the rewrite to `z.email()` can follow the move. Two checks are looser in Zod 3 than their Zod 4 equivalents: `.datetime()` accepts a time without seconds, and `.uuid()` accepts any variant bits (V15); `.ip()` and `.cidr()` accept both address families, where Zod 4 splits them into `z.ipv4()`, `z.ipv6()`, `z.cidrv4()` and `z.cidrv6()`.
+
+### TypeScript Enums Use z.nativeEnum() (Zod 3)
+
+`migrate-native-enum` · **MEDIUM** · In a Zod 3 file pass a TypeScript enum to z.nativeEnum(). z.enum() takes a string array only; z.enum(TSEnum) fails to compile and throws at runtime.
+
+Zod 4 form: `rules/migrate-native-enum.md`, whose "Incorrect" block is the correct Zod 3 code.
+
+#### Problem
+
+Zod 4 overloads `z.enum()` to take a TypeScript enum and deprecates `z.nativeEnum()`. In Zod 3 `z.enum()` takes a string array only. Passing an enum object fails to compile; in JavaScript the schema builds and the first parse throws a `TypeError` (V14).
+
+#### Incorrect
+
+```typescript
+enum Role {
+  Admin = "admin",
+  User = "user",
+}
+
+// @ts-expect-error z.enum() takes a string array in Zod 3; in JavaScript the first parse throws TypeError
+const RoleSchema = z.enum(Role)
+```
+
+#### Correct
+
+```typescript
+enum Role {
+  Admin = "admin",
+  User = "user",
+}
+
+const RoleSchema = z.nativeEnum(Role)
+
+// a string array, inline or `as const`
+const StatusSchema = z.enum(["active", "inactive", "pending"])
+
+// .enum, .Enum and .Values all give the enum-like object in Zod 3; .enum is the one Zod 4 keeps
+StatusSchema.enum.active // "active"
+const Open = StatusSchema.exclude(["inactive"])
+```
+
+#### Why
+
+`z.nativeEnum()` reads the enum's values, string or numeric, and infers the enum type. It keeps working after a move to `zod/v4` as a deprecated function. Read `.enum` rather than `.Enum` or `.Values`: the migration guide removes the last two, and `.enum` is identical in Zod 3.
+
+### The Four Error Parameters (Zod 3)
+
+`migrate-error-api` · **MEDIUM** · In a Zod 3 file message, required_error, invalid_type_error and errorMap are the error API. The Zod 4 `error` parameter does not exist; an error map returns { message }.
+
+Zod 4 form: `rules/migrate-error-api.md`, whose "Incorrect" block is the correct Zod 3 code.
+
+#### Problem
+
+Zod 4 replaces four parameters with `error`, and an error map returns a string. A Zod 3 file keeps the four, and its maps return `{ message }`.
+
+#### Incorrect
+
+```typescript
+// @ts-expect-error `error` is not a Zod 3 parameter; the default message appears at runtime
+const email = z.string().email({ error: "Bad email" })
+```
+
+#### Correct
+
+```typescript
+// a check: message, or the string alone
+const age = z.number().min(18, { message: "Must be 18 or older" })
+const ageShort = z.number().min(18, "Must be 18 or older")
+
+// a schema: required_error and invalid_type_error
+const name = z.string({ required_error: "Required", invalid_type_error: "Must be text" })
+
+// a map: receives the issue and ctx, returns { message }
+const email = z.string({
+  errorMap: (issue, ctx) =>
+    issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined"
+      ? { message: "Email is required" }
+      : { message: ctx.defaultError },
+})
+
+// a global map, lowest priority above the default
+z.setErrorMap((issue, ctx) => {
+  if (issue.code === z.ZodIssueCode.too_small) return { message: `Minimum is ${issue.minimum}` }
+  return { message: ctx.defaultError }
+})
+```
+
+#### Why
+
+When the file moves to `zod/v4`: `message` keeps compiling as a deprecated parameter; `required_error`, `invalid_type_error` and `errorMap` are rejected by TypeScript and ignored at runtime, so they are the first thing to rewrite, into one `error` function that reads `issue.input === undefined` for the missing case. Precedence also flips: in Zod 3 a map passed to `.parse()` wins over the schema's (V5); in Zod 4 the schema's wins.
+
+---
+
+## 9. Advanced Patterns
+
+**Impact: MEDIUM**
+
+### One Schema per Direction (Zod 3)
+
+`pattern-codecs` · **MEDIUM** · Zod 3 has no z.codec(). Write a decode schema and an encode schema as a pair, and keep them next to each other so they stay inverse.
+
+Zod 4 form: `rules/pattern-codecs.md`.
+
+#### Problem
+
+`.transform()` is one-way. Zod 4 adds `z.codec()` with `decode` and `encode`. Zod 3 has no codec and no `.encode()`, so the two directions are two schemas.
+
+#### Incorrect
+
+```typescript
+// BAD: parsing works, and nothing converts back for the API response
+const DateField = z.string().datetime().transform((s) => new Date(s))
+
+// @ts-expect-error z.codec() does not exist in Zod 3
+const Codec = z.codec(z.string(), z.date(), { decode: (s: string) => new Date(s), encode: (d: Date) => d.toISOString() })
+```
+
+#### Correct
+
+```typescript
+// GOOD: a pair, declared together
+const DateFromIso = z.string().datetime().transform((s) => new Date(s))
+const IsoFromDate = z.date().transform((d) => d.toISOString())
+
+const parsed = DateFromIso.parse("2024-01-01T00:00:00Z") // Date
+const serialized = IsoFromDate.parse(parsed) // "2024-01-01T00:00:00.000Z"
+
+// A round trip through both halves is the test that keeps them inverse
+const roundTrip = (iso: string) => IsoFromDate.parse(DateFromIso.parse(iso))
+```
+
+#### Why
+
+Each half validates its own input: `DateFromIso` rejects a bad ISO string, `IsoFromDate` rejects a non-`Date`. Declaring them side by side, and testing the round trip, is what `z.codec()` gives for free in Zod 4. When the file moves to `zod/v4`, the pair collapses into one `z.codec(z.iso.datetime(), z.date(), { decode, encode })`.
+
+### Pipe for Staged Parsing (Zod 3)
+
+`pattern-pipe` · **MEDIUM** · Use .pipe() in Zod 3 to chain stages: check the string, coerce the number, validate the range. z.regexes and z.int() do not exist; use a regex literal and z.number().int().
+
+Zod 4 form: `rules/pattern-pipe.md`.
+
+#### Problem
+
+A single transform that throws on every failure bypasses Zod's issues. `.pipe()` exists in Zod 3 (V17) and feeds one schema's output into the next, so each stage reports its own issue.
+
+#### Incorrect
+
+```typescript
+// BAD: everything in one transform, and throws escape safeParse()
+const PortNumber = z.string().transform((val) => {
+  const n = parseInt(val, 10)
+  if (isNaN(n)) throw new Error("Not a number")
+  if (n < 1 || n > 65535) throw new Error("Invalid port")
+  return n
+})
+```
+
+#### Correct
+
+```typescript
+// GOOD: staged parsing with pipe
+const PortNumber = z
+  .string()
+  .regex(/^\d+$/, "Port must be digits") // stage 1: decimal digits only
+  .transform(Number) // stage 2: string → number
+  .pipe(z.number().int().min(1).max(65535)) // stage 3: validate the range
+
+PortNumber.parse("8080") // 8080
+PortNumber.safeParse("abc").success // false: stage 1 fails
+PortNumber.safeParse("0x50").success // false: stage 1 fails
+PortNumber.safeParse("99999").success // false: stage 3 fails
+```
+
+#### Why
+
+Check the string before converting it: `z.coerce.number()` accepts whatever `Number()` accepts, so `"0x50"` becomes 80 and `" 80 "` becomes 80 (V18). Use `.pipe(z.coerce.number())` only when those inputs are acceptable. `z.number().int()` is the Zod 3 integer check. After a move to `zod/v4`, `z.int()` and `z.regexes.integer` replace the two.
 
 ---
 
