@@ -214,7 +214,7 @@ type Category = z.infer<typeof Category>
 ```typescript
 z.array(z.string())           // string[]
 z.array(z.string()).min(1)    // at least 1 element
-z.array(z.string()).max(10)   // at most 10 elements
+z.array(z.string()).max(10)   // at most 10 elements; put it before .refine() (schema-bound-input)
 z.array(z.string()).length(5) // exactly 5 elements
 z.array(z.string()).nonempty() // at least 1 element
 ```

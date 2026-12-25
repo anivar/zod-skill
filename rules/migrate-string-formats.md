@@ -25,14 +25,14 @@ const Cuid = z.cuid() // deprecated: CUID v1 leaks information; use z.cuid2()
 
 ```typescript
 const Email = z.email()
-const Url = z.url()
-const HttpUrl = z.httpUrl() // http or https, with a valid domain
+const Url = z.url() // any scheme, including javascript: and data:
+const HttpUrl = z.httpUrl() // http or https, with a valid domain; use it for links
 const Uuid = z.uuid() // RFC 9562 variant bits; z.guid() for any 8-4-4-4-12 hex string
 const Cuid2 = z.cuid2()
 const Ulid = z.ulid()
 const Ipv4 = z.ipv4()
 const Cidrv6 = z.cidrv6()
-const Jwt = z.jwt()
+const Jwt = z.jwt() // format only: does not verify the signature or the expiry
 const Base64url = z.base64url() // no padding
 const IsoDate = z.iso.date()
 const IsoDateTime = z.iso.datetime() // seconds required since Zod 4.5

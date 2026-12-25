@@ -31,8 +31,9 @@ const Json = z.json()
 const JsonText = z.string().transform((text, ctx) => {
   try {
     return JSON.parse(text) as unknown
-  } catch (err) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: err instanceof Error ? err.message : "Invalid JSON" })
+  } catch {
+    // not err.message: it quotes the input, and the message goes to logs and clients
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid JSON" })
     return z.NEVER
   }
 })

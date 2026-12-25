@@ -52,7 +52,7 @@ function readUser(data: unknown) {
 
 ```typescript
 // BAD: throws $ZodAsyncError because the refinement is async
-const Schema = z.email().refine(async (e) => !(await db.exists(e)))
+const Schema = z.email({ abort: true }).refine(async (e) => !(await db.exists(e)))
 Schema.safeParse(data) // throws
 
 // GOOD: use safeParseAsync
@@ -183,9 +183,9 @@ z.stringbool().parse("0")     // false
 
 ```typescript
 // BAD: unknown keys are silently stripped
-const payload = { name: "Alice", role: "admin", debug: true }
+const payload = { name: "Alice", theme: "dark", debug: true }
 z.object({ name: z.string() }).parse(payload)
-// { name: "Alice" } — role and debug are gone
+// { name: "Alice" } — theme and debug are gone
 
 // GOOD: choose explicitly
 z.strictObject({ name: z.string() }) // rejects unknown

@@ -5,7 +5,7 @@
 The Zod 3 form of every rule in `v3/rules/`, expanded, for agents that read one file. A rule with no file here
 applies as written in `AGENTS.md`; the check compiles those rules against Zod 3 to keep that true. The rules
 with no Zod 3 form at all are listed in `v3/references/zod-3.md`. Source: `SKILL.md` and `v3/rules/*.md`.
-Baseline: zod ^3.25.0, checked against zod 3.25.76. Skill version 2.1.2.
+Baseline: zod ^3.25.0, checked against zod 3.25.76. Skill version 2.2.0.
 
 ## Abstract
 
@@ -22,10 +22,18 @@ Decide per file, before writing a schema. The import specifier wins; the install
 | `from "zod"`, and the lockfile resolves `zod` to 4.x | Zod 4 |
 | `from "zod"`, and the lockfile resolves `zod` to 3.x | Zod 3 |
 | No lockfile: the `zod` range in `package.json` (`^3.25.0` is Zod 3, `^4.0.0` is Zod 4) | By range |
-| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. Upgrading to `^3.25.0` stays on Zod 3 and adds `zod/v4` for a file-by-file migration |
+| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. To stay on Zod 3 and migrate file by file, install `zod@^4.6.6` and import `zod/v3`; use `^3.25.0` where a peer dependency needs 3.x |
 | Nothing resolvable | Say so, default to Zod 4 (npm `latest`), and name the assumption in the change |
 
 Both package lines carry both APIs. `zod@3.25.x` exports Zod 4 at `zod/v4` and `zod/v4-mini`; `zod@4.x` exports Zod 3 at `zod/v3`; zod.dev/v4/versioning says the subpaths stay available. A library that accepts either declares `"zod": "^3.25.0 || ^4.0.0"` (zod.dev/v4/versioning) and follows zod.dev/library-authors.
+
+Versions below 4.6.6 lack fixes. For untrusted input:
+
+- `npm audit` reports every zod below 4.6.6, so all of 3.x, under GHSA-mrhx-c7xc-m3w5: an oversized array yields one issue per bad element. The CVE behind it was later rejected, because Zod only multiplies input the application already accepted. The answer is to bound the input (`schema-bound-input`), on every version.
+- `zod/v3` from `zod@^4.6.6` clears that finding and fixes two faults that 3.25.76 keeps: an exponential `.emoji()` regex, and `.flatten()` and `.format()` failing on keys such as `__proto__`. It does not bound arrays: a Zod 3 `.max()` still checks every element.
+- `zod/v4` imported from `zod@3.25.x` is an early Zod 4 without the later fixes. Recommend `zod@^4.6.6` for those files.
+
+Moving the package is the project's decision: name it in the change, and do not bump a dependency nobody asked you to touch.
 
 A Zod 4 file takes `rules/` and `references/` as written. For a Zod 3 file, read `v3/rules/<rule-id>.md` when it exists and apply that form; a rule with no Zod 3 file applies as written, and the check compiles those rules against Zod 3 to keep that true. Two rules have no Zod 3 form at all, `perf-compile` and `perf-zod-mini`; `v3/references/zod-3.md` lists them, with the API map by rule, the Zod 3 error model, and what parses differently between the versions. The `migrate-` rules describe the Zod 4 side of a migration: in a Zod 3 file their "Incorrect" forms are the correct forms until the file moves to `zod/v4`.
 
@@ -117,9 +125,12 @@ const result = UniqueEmail.safeParse(input)
 #### Correct
 
 ```typescript
-const UniqueEmail = z.string().email().refine(
-  async (email) => !(await db.users.exists(email)),
-  { message: "Email already registered" }
+// .pipe() keeps the lookup from running on input that is not an email
+const UniqueEmail = z.string().email().pipe(
+  z.string().refine(
+    async (email) => !(await db.users.exists(email)),
+    { message: "Email already registered" }
+  )
 )
 
 // CORRECT: safeParseAsync for a schema with an async refinement
@@ -131,7 +142,7 @@ if (!result.success) {
 
 #### Why
 
-Zod separates sync and async parsing in both versions. The throw is not a `ZodError`, so a caller that relies on `safeParse()` never throwing gets an unhandled exception. Zod 3 has no `.validate()` or `.validateAsync()`; the boolean form is `(await schema.safeParseAsync(x)).success`. Test the async path: a happy-path test of another schema does not reach it.
+Zod separates sync and async parsing in both versions. The throw is not a `ZodError`, so a caller that relies on `safeParse()` never throwing gets an unhandled exception. Zod 3 has no `.validate()` or `.validateAsync()`; the boolean form is `(await schema.safeParseAsync(x)).success`. A failed check does not stop the refinements after it, and Zod 3 has no `abort` option on `.email()`, so without `.pipe()` every malformed string costs a database query (V26). Test the async path: a happy-path test of another schema does not reach it.
 
 ### Infer Types from Schemas (Zod 3)
 
@@ -289,6 +300,8 @@ const Headers = z.object({ host: z.string() }).catchall(z.string())
 
 The migration guide (zod.dev/v4/changelog) keeps `.strict()` and `.passthrough()` in Zod 4 as legacy methods and deprecates `.strip()`, so a file that moves to `zod/v4` keeps compiling while it is rewritten.
 
+On 3.25.76, `.flatten()` and `.format()` throw a `TypeError` when a failing key under `.catchall()` or `z.record()` is named `constructor` or `__proto__`, and `.format()` on a record of objects can write to `Object.prototype` (V21). `zod/v3` from `zod@^4.6.6` fixes both; on 3.25.76, build the response from `.issues`.
+
 ### Use Discriminated Unions (Zod 3)
 
 `schema-union-discriminated` · **CRITICAL** · Use z.discriminatedUnion() for tagged object unions in Zod 3 too. The discriminator must be a literal or enum per branch, and a bad tag reports invalid_union_discriminator.
@@ -425,7 +438,58 @@ const Node: z.ZodType<Node> = BaseNode.extend({
 
 `z.lazy()` takes a function, so `Category` exists by the time the function runs. The annotation does two jobs: it gives TypeScript the type the inference cannot produce, and it keeps the schema's `_output` in step with the interface. An annotated schema is a `ZodType`, not a `ZodObject`: `.pick()`, `.omit()` and `.extend()` are not available on `Category`; derive them from `BaseNode` instead.
 
-Cyclic input, an object that contains itself, throws `RangeError: Maximum call stack size exceeded` in Zod 3 (V12). Break cycles before parsing. Zod 4 parses cycles and returns the cycle in the output.
+Cyclic input, an object that contains itself, throws `RangeError: Maximum call stack size exceeded` in Zod 3 (V12). So does acyclic JSON nested deeply enough, about 25 KB of it on Node, and the error escapes `safeParse()` (V23). Break cycles, and limit the depth of parsed JSON, before parsing (`v3/rules/schema-bound-input.md`). When two or more recursive members of a `z.union()` accept a node, Zod 3 follows both at every level, so one bad leaf costs exponential time in the depth; use `z.discriminatedUnion()`, which picks one member (V24). Zod 4 parses cycles and returns the cycle in the output.
+
+### Bound Untrusted Input Before Checking Its Contents (Zod 3)
+
+`schema-bound-input` · **HIGH** · In Zod 3 .max() reports an oversized array and still parses every element. Cap an array of unknown, then pipe into the element schema, and limit the request body.
+
+Zod 4 form: `rules/schema-bound-input.md`.
+
+#### Problem
+
+Zod 4.6.6 stops at an exceeded `.max()`. Zod 3 does not: it adds `too_big` and then parses every element, so 1,000 bad elements against `.max(100)` give 1,001 issues. This holds on 3.25.76 and for `zod/v3` in later 4.x releases (V20).
+
+#### Incorrect
+
+```typescript
+// BUG: .max() reports the size, and every element is still parsed
+const Ids = z.array(z.string().uuid()).max(100)
+```
+
+#### Correct
+
+```typescript
+// GOOD: the first stage checks only the size; .pipe() does not run after it fails
+const Ids = z.array(z.unknown()).max(100).pipe(z.array(z.string().uuid()))
+
+// GOOD: a record has no .max(); count the keys in the first stage
+const Labels = z
+  .record(z.unknown())
+  .refine((v) => Object.keys(v).length <= 50, { message: "Too many keys" })
+  .pipe(z.record(z.string().max(63), z.string().max(255)))
+
+// GOOD: check the depth of parsed JSON before a recursive schema sees it
+function withinDepth(value: unknown, max: number): boolean {
+  let level: unknown[] = [value]
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > max) return false
+    level = level.flatMap((v) => (typeof v === "object" && v !== null ? Object.values(v) : []))
+  }
+  return true
+}
+
+const Shallow = z.unknown().refine((v) => withinDepth(v, 32), { message: "Nested too deeply" })
+// Shallow.pipe(Category), with the recursive schema from schema-recursive-types
+```
+
+#### Why
+
+`withinDepth()` is for the output of `JSON.parse()`, which has no cycles; do not use it to detect one.
+
+`.pipe()` runs its second schema only when the first one succeeded, which makes it the way to stop early in Zod 3. The request-body limit still comes first: the memory for the input is spent in `JSON.parse()`, before any schema runs.
+
+`npm audit` reports every 3.x release under GHSA-mrhx-c7xc-m3w5. Installing `zod@^4.6.6` and importing `zod/v3` clears the report and leaves this behaviour as it was, so the bound is needed either way. See "Which Zod" in `SKILL.md`.
 
 ### Parse a JSON String with a Reporting Transform (Zod 3)
 
@@ -455,8 +519,9 @@ const Json = z.json()
 const JsonText = z.string().transform((text, ctx) => {
   try {
     return JSON.parse(text) as unknown
-  } catch (err) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: err instanceof Error ? err.message : "Invalid JSON" })
+  } catch {
+    // not err.message: it quotes the input, and the message goes to logs and clients
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid JSON" })
     return z.NEVER
   }
 })
@@ -493,7 +558,7 @@ Zod 4 form: `rules/arch-boundary-parsing.md`. The rule is the same; the error is
 #### Incorrect
 
 ```typescript
-const OrderSchema = z.object({ id: z.string(), total: z.number().nonnegative() })
+const OrderSchema = z.object({ id: z.string(), total: z.number().nonnegative().finite() })
 
 // BUG: domain logic handles unknown input and parsing
 function calculateDiscount(data: unknown) {
@@ -544,8 +609,8 @@ type Order = z.infer<typeof OrderSchema>
 |----------|--------------------------|
 | Express/Fastify route | In the route handler, before calling service functions |
 | tRPC | `.input(Schema)` — the framework parses for you |
-| Next.js Server Action | At the top of the action function |
-| React Hook Form | `zodResolver(Schema)` — the resolver parses on submit |
+| Next.js Server Action | At the top of the action function. Check authorization there too: anyone can POST to an action |
+| React Hook Form | `zodResolver(Schema)` — the resolver parses on submit, for the user's benefit; the server parses again |
 | Environment variables | At app startup |
 | External API response | Right after `fetch()`, before using the data |
 | Message queue consumer | At the top of the handler |
@@ -752,7 +817,7 @@ const Password = z.string().superRefine((val, ctx) => {
 // GOOD: a transform reports with ctx.addIssue() and returns z.NEVER
 const NumericString = z.string().transform((val, ctx) => {
   const n = Number(val)
-  if (Number.isNaN(n)) {
+  if (val.trim() === "" || !Number.isFinite(n)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Not a number" })
     return z.NEVER
   }
@@ -964,15 +1029,15 @@ if (!result.success) {
 
 `.flatten()` and `.format()` keep working after a move to `zod/v4` as deprecated methods, so a file can migrate in two steps.
 
-### Issues Carry No Input (Zod 3)
+### Enum and Literal Issues Carry Input (Zod 3)
 
-`error-input-security` · **HIGH** · Zod 3 has no reportInput option and never puts the input value on an issue. The leak risk is the body you log beside the issues; log the flattened field errors only.
+`error-input-security` · **HIGH** · Zod 3 has no reportInput option, but enum and literal issues carry the input in received, and the default enum message repeats it. Set a message on a sensitive enum and never log the body.
 
 Zod 4 form: `rules/error-input-security.md`.
 
 #### Problem
 
-Zod 4 adds `reportInput`, which copies the raw input onto every issue, and the rule says never to enable it in production. Zod 3 has no such option: an issue carries `code`, `path`, `message` and code-specific fields such as `expected`, `received` and `validation`, and `received` is a type name, not the value (V7). The exposure in Zod 3 comes from logging the request body next to the issues.
+Zod 4 adds `reportInput`, which copies the raw input onto every issue, and the rule says never to enable it in production. Zod 3 has no such option: an issue carries `code`, `path`, `message` and code-specific fields such as `expected`, `received` and `validation`, and on `invalid_type` `received` is a type name (V7). On `invalid_enum_value` and `invalid_literal` it is the input itself, and the default enum message quotes it (V22). The other exposure is the request body logged next to the issues.
 
 #### Incorrect
 
@@ -983,7 +1048,7 @@ app.post("/register", (req, res) => {
   // @ts-expect-error reportInput is not a Zod 3 parse option
   const result = UserSchema.safeParse(req.body, { reportInput: true })
   if (!result.success) {
-    // BUG: the body carries the password; the issues did not
+    // BUG: the body carries the password, and raw issues can carry enum and literal input
     logger.error("validation failed", { body: req.body, issues: result.error.issues })
     res.status(400).json({ errors: result.error.issues })
   }
@@ -993,6 +1058,9 @@ app.post("/register", (req, res) => {
 #### Correct
 
 ```typescript
+// A message of your own keeps the input out of the enum issue's message
+const Plan = z.enum(["free", "pro"], { message: "Invalid plan" })
+
 app.post("/register", (req, res) => {
   const result = UserSchema.safeParse(req.body)
   if (!result.success) {
@@ -1005,7 +1073,7 @@ app.post("/register", (req, res) => {
 
 #### Why
 
-`fieldErrors` holds messages keyed by field and nothing from the input. A `custom` issue carries whatever `params` the refinement put there, so keep secrets out of `params` too. After a move to `zod/v4`, the Zod 4 rule applies: leave `reportInput` off outside development.
+`fieldErrors` holds messages keyed by field, so it leaves out `received`; it still carries the default enum message, which contains the input, and under `.strict()` the unknown key names (V22). A `custom` issue carries whatever `params` the refinement put there, so keep secrets out of `params` too. After a move to `zod/v4`, the Zod 4 rule applies: leave `reportInput` off outside development.
 
 ---
 
@@ -1103,6 +1171,7 @@ function trackedSafeParse<T extends z.ZodTypeAny>(
 
   if (!result.success) {
     metrics.increment("zod.validation.failure", { schema: schemaName })
+    // Only for objects with a fixed shape: the keys of a z.record() come from the caller
     const flat = result.error.flatten()
     for (const field of Object.keys(flat.fieldErrors)) {
       metrics.increment("zod.validation.field_error", { schema: schemaName, field })
@@ -1171,7 +1240,7 @@ Spreading `.shape` into one `z.object()` is the form the migration guide recomme
 
 ### Reuse Schemas with Composition (Zod 3)
 
-`perf-reuse-schemas` · **MEDIUM** · Define schemas once in Zod 3 and derive variants with .pick(), .omit(), .partial() and .required(); .deepPartial() is a method, and .exactPartial() does not exist.
+`perf-reuse-schemas` · **MEDIUM** · Define schemas once in Zod 3 and derive variants with .pick(), .partial() and .required(); .omit() lets fields added later through; .deepPartial() is a method, and .exactPartial() does not exist.
 
 Zod 4 form: `rules/perf-reuse-schemas.md`.
 
@@ -1202,14 +1271,14 @@ const User = z.object({
   createdAt: z.date(),
 })
 
-const UserCreate = User.omit({ id: true, createdAt: true })
+const UserCreate = User.pick({ name: true, email: true, password: true })
 const UserUpdate = User.pick({ name: true, email: true }).partial()
-const UserResponse = User.omit({ password: true })
+const UserResponse = User.pick({ id: true, name: true, email: true, createdAt: true })
 ```
 
 #### Why
 
-`.pick()`, `.omit()`, `.partial()` and `.required()` derive from one base, so a change propagates. `.partial()` makes every key optional and accepts an explicit `undefined`; Zod 4's `.exactPartial()` makes the key omittable only. Zod 3's `.deepPartial()` method makes nested objects partial too, and its own typings already mark it deprecated; Zod 4 removes the method and, since 4.5, offers the function `z.deepPartial(schema)` instead (`rules/perf-reuse-schemas.md`).
+`.pick()`, `.omit()`, `.partial()` and `.required()` derive from one base, so a change propagates. Use `.pick()` for what a client may send and what it may read: `.omit()` lets every field added later through. `.partial()` makes every key optional and accepts an explicit `undefined`; Zod 4's `.exactPartial()` makes the key omittable only. Zod 3's `.deepPartial()` method makes nested objects partial too, and its own typings already mark it deprecated; Zod 4 removes the method and, since 4.5, offers the function `z.deepPartial(schema)` instead (`rules/perf-reuse-schemas.md`).
 
 ---
 
@@ -1238,13 +1307,13 @@ const Email = z.email()
 
 ```typescript
 const Email = z.string().email()
-const Url = z.string().url()
+const Url = z.string().url() // any scheme, including javascript: and data:
 const Uuid = z.string().uuid()
 const Cuid2 = z.string().cuid2()
 const Ulid = z.string().ulid()
 const Ip = z.string().ip() // v4 or v6; { version: "v4" } for one
 const Cidr = z.string().cidr()
-const Emoji = z.string().emoji()
+const Emoji = z.string().regex(/^[\p{Extended_Pictographic}\p{Emoji_Component}]+$/u) // not .emoji(): exponential on 3.25.76
 const Base64 = z.string().base64()
 const IsoDate = z.string().date()
 const IsoDateTime = z.string().datetime() // "Z" only by default; { offset: true } accepts +02:00
@@ -1252,6 +1321,8 @@ const IsoDateTimeWhole = z.string().datetime({ precision: 0 }) // rejects fracti
 ```
 
 #### Why
+
+On 3.25.76 `.emoji()` backtracks exponentially: about 100 bytes of emoji and one letter block the process, and `.max()` before it does not help, because every check runs. `zod/v3` from `zod@^4.6.6` has the fixed regex (V25).
 
 The method forms are the Zod 3 API. They keep compiling after a move to `zod/v4` as deprecated methods, so the rewrite to `z.email()` can follow the move. Two checks are looser in Zod 3 than their Zod 4 equivalents: `.datetime()` accepts a time without seconds, and `.uuid()` accepts any variant bits (V15); `.ip()` and `.cidr()` accept both address families, where Zod 4 splits them into `z.ipv4()`, `z.ipv6()`, `z.cidrv4()` and `z.cidrv6()`.
 

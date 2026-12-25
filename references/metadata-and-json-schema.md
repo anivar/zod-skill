@@ -173,6 +173,8 @@ z.fromJSONSchema({ type: "array", uniqueItems: true }).safeParse([{ a: 1 }, { a:
 
 Since 4.6 it reads `minProperties`, `maxProperties`, `uniqueItems`, `contains`, `minContains` and `maxContains`. Uniqueness is structural, so `[{ a: 1 }, { a: 1 }]` has a duplicate.
 
+Convert only JSON Schemas you trust. A `pattern` becomes a `RegExp`, so a hostile one can block the process, and without `type` the keywords `properties`, `required`, `pattern` and `minimum` are ignored: `{ required: ["a"], properties: { a: { type: "string" } } }` passes `{}`.
+
 ## Zod Mini
 
 Zod Mini has registries and `z.toJSONSchema()`. It sets a description through a check: `z.string().check(z.describe("a name"))`.

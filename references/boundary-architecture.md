@@ -91,7 +91,7 @@ async function getUser(id: string) {
 
 export const userRouter = router({
   create: publicProcedure
-    .input(CreateUserSchema) // tRPC calls safeParse internally
+    .input(CreateUserSchema) // tRPC parses the input with this schema
     .mutation(async ({ input }) => {
       // input is fully typed — z.infer<typeof CreateUserSchema>
       return createUser(input)
@@ -134,6 +134,8 @@ export async function createPost(formData: FormData) {
   revalidatePath("/posts")
 }
 ```
+
+A Server Action is an endpoint that anyone can POST to. Check authentication and authorization inside it: a valid shape is not permission. Next.js decodes the request before the action runs, so a schema cannot protect against a flaw in that step; keep `next` and React patched.
 
 ### Next.js Route Handlers
 
@@ -178,7 +180,7 @@ function ProfileEditor() {
   })
 
   const onSubmit = (data: ProfileForm) => {
-    // data is already validated — no safeParse needed
+    // validated for the user's benefit only; the server must parse it again
     updateProfile(data)
   }
 
@@ -203,7 +205,7 @@ const EnvSchema = z.object({
   DATABASE_URL: z.url(),
   API_KEY: z.string().min(1),
   PORT: z.coerce.number().pipe(z.int().min(1).max(65535)).default(3000),
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  NODE_ENV: z.enum(["development", "production", "test"]).default("production"), // fail closed: a missing value must not turn on debug output
 })
 
 export const env = EnvSchema.parse(process.env)
@@ -245,7 +247,7 @@ const WeatherResponse = z.object({
 })
 
 async function getWeather(city: string) {
-  const res = await fetch(`https://api.weather.example/v1/${city}`)
+  const res = await fetch(`https://api.weather.example/v1/${encodeURIComponent(city)}`)
   const json = await res.json()
 
   // Parse at the boundary — don't trust external data

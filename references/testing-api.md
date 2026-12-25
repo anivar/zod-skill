@@ -359,7 +359,7 @@ it("does not insert invalid data", async () => {
 ### With fast-check
 
 ```bash
-npm install -D fast-check
+npm install -D fast-check@4
 ```
 
 The worked properties (an order total, a rejected range, a seeded property over `fake()` output) are in [testing.md](testing.md#property-based-testing). The API to remember: `fc.assert(fc.property(arb, (value) => { ... }))`, arbitraries such as `fc.integer({ min, max })`, `fc.record({...})`, `fc.array(arb, { minLength, maxLength })` and `fc.oneof(a, b)`, and `{ numRuns, seed }` as the second argument to `fc.assert`.
@@ -390,7 +390,7 @@ it("transform output satisfies the output schema", () => {
 
 ```typescript
 it("validates async refinements", async () => {
-  const UniqueEmail = z.email().refine(
+  const UniqueEmail = z.email({ abort: true }).refine(
     async (email) => !(await db.exists(email)),
     { error: "Already registered" }
   )
@@ -524,7 +524,7 @@ describe("schema drift detection", () => {
 
 ```yaml
 # .github/workflows/schema-check.yml
-- run: npx tsx scripts/export-schemas.ts
+- run: npx --no-install tsx scripts/export-schemas.ts
 - name: Check for schema drift
   run: |
     if git diff --exit-code snapshots/; then

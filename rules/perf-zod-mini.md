@@ -50,7 +50,7 @@ Measured by the zod.dev Zod Mini page (gzip): `z.boolean().parse(true)` bundles 
 | Wrappers | `.optional()`, `.nullable()` | `z.optional(s)`, `z.nullable(s)` |
 | Error messages | English locale loaded | None loaded: "Invalid input" until `z.config(en())` |
 | JSON Schema, metadata | `z.toJSONSchema()`, `.meta()`, `.describe()` | `z.toJSONSchema()`; `z.meta()` and `z.describe()` are checks |
-| Cyclic input to recursive schemas | Works | Needs a registered memoizer |
+| Recursive schemas | Cyclic input works; a recursive union is cheap | Both need `z.config({ memoizer: z.memoizer() })`; without it a union with two or more matching recursive members costs exponential time in the depth |
 | Use when | Servers, scripts, most front ends | Client bundles with a strict size budget |
 
 A library that must accept both Zod and Zod Mini schemas builds against `zod/v4/core` (zod.dev/library-authors).

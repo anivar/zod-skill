@@ -4,6 +4,40 @@ Notable changes to this skill. The version that matters most in each entry is
 the *upstream* one: a skill about a moving library is only as good as the
 release it was last checked against.
 
+## [2.2.0] — 2026-12-25
+
+Security review. Checked against zod 4.6.7 and, for the Zod 3 files, zod 3.25.76. Both are still the latest releases.
+
+### Added
+
+- **Rule `schema-bound-input`, for Zod 4 and Zod 3.** `.max()` before any refinement on untrusted arrays, sets and maps; a key count for records; a depth check for recursive schemas and `z.json()`; a body limit before all of them. In Zod 3 `.max()` still parses every element, so the Zod 3 form caps an array of `unknown` and pipes it (N5, N6, V20).
+- **"Which Zod" says which versions lack fixes.** `npm audit` reports every zod below 4.6.6, so all of 3.x, under GHSA-mrhx-c7xc-m3w5. The section also says that its CVE was later rejected, and that `zod/v3` from 4.6.6 clears the report without changing how arrays are checked.
+- The behaviour table has the 4.4 and 4.5 fixes for `__proto__`, the `.emoji()` regex and `z.flattenError()`, and the 4.6.6 size limit (B27, B28, B29, N5).
+- A weekly `bun audit` of the check's dependencies.
+
+### Changed
+
+- The Zod 4 baseline is `^4.6.6`; `^4.6.0` admitted releases without the size limit.
+- `v3/references/zod-3.md` starts a migration from `zod@^4.6.6` with `zod/v3` imports. zod.dev starts from `zod@^3.25.0`, which leaves the project on an early Zod 4.
+
+### Corrected — the skill taught something untrue or unsafe
+
+- **The Zod 3 rule `error-input-security` said issues never carry the input.** Enum and literal issues carry it in `received`, and the default enum message quotes it (V22).
+- **The JSON recipes put the `JSON.parse()` message on the issue.** That message quotes the input. They report "Invalid JSON" (N12).
+- **`safeParse()` was said never to throw.** Very deeply nested input throws a `RangeError` (N6, V23), and an async check throws `$ZodAsyncError`.
+- **An async example fetched a URL from the input** inside a transform, which lets a caller reach internal hosts.
+- Three codec recipes threw out of `safeDecode()` on bad input: `stringToBigInt`, `hexToBytes`, `uriComponent` (K12).
+- `perf-reuse-schemas` derived the create and response schemas with `.omit()`, which lets every field added later through. It uses `.pick()` (N11).
+- The async refinement examples queried the database for input that had already failed (N7, V26).
+- The Zod 3 `.emoji()` example is a linear regex: the 3.25.76 method backtracks exponentially (V25). A `z.union()` with several matching recursive members is exponential in Zod 3 and in Zod Mini without a memoizer (V24, N13).
+- Comments say what `z.url()`, `z.jwt()` and `.mime()` do not check (N9), and that `z.fromJSONSchema()` is for trusted schemas (N10, N14).
+- The Server Action example says to authorize inside the action; the React Hook Form example no longer says client validation is enough; `NODE_ENV` defaults to `production`.
+- The CI snippets set `permissions`, turn off `persist-credentials`, use setup-node v7.2.0, and run `npx --no-install`, so a tool missing from the lockfile fails instead of being fetched. `fast-check` is pinned to 4: version 5 has no default export.
+
+### Check dependencies
+
+- vite 8.3.5 → 8.4.4 (GHSA-p4f5-76q4-ffq7), minimatch 10.2.6 → 11.0.18 (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4), `@trpc/server` 11.23.0 → 11.37.1, Bun 1.4.4 → 1.4.5 in CI. The check runs neither a vite server nor madge, so neither advisory was reachable.
+
 ## [2.1.2] — 2026-11-29
 
 Checked against zod 4.6.7 and, for the Zod 3 files, zod 3.25.76, as in 2.1.1.

@@ -34,6 +34,7 @@ The Test column names the test in `.github/check/claims.test.ts` that shows the 
 | `z.cuid()` is deprecated, and its pattern is tighter | the typings tag `cuid` `@deprecated` | S6 |
 | A discriminated union error names the expected values | `"Invalid discriminator value. Expected 'circle' \| 'square'"`, with `options` on the issue | B12 |
 | `z.treeifyError()` keeps the paths of issues inside a union | the issues of each union member sit under their field | B13 |
+| `__proto__` is stripped by loose and catchall objects; before, it set the prototype of the output | `z.looseObject({})` returns a normal prototype for an own `__proto__` key | B27 |
 | `z.toJSONSchema()` drops the redundant `id` from `$defs` entries | `$defs.Inner` has no `id` key | B14 |
 
 ## 4.5
@@ -44,7 +45,9 @@ The Test column names the test in `.github/check/claims.test.ts` that shows the 
 | String length counts code points, not UTF-16 code units | `z.string().max(5)` accepts five emoji; `z.string().min(5)` rejects three | B16 |
 | A record's key schema applies only to the keys that match it | `z.object({ name: z.string() }).and(z.record(z.string().regex(/^S_/), z.string()))` accepts `{ name: "a", S_a: "s" }` | B17 |
 | An `unrecognized_keys` issue does not stop the other checks | a strict object with a bad value and an extra key reports `invalid_type` and `unrecognized_keys` | B18 |
-| `__proto__` is stripped from parsed objects; a strict object reports it as `unrecognized_keys` | the output has only the declared keys and a normal prototype | B19 |
+| A strict object reports `__proto__` as `unrecognized_keys` | `z.strictObject({ a: z.string() })` rejects an own `__proto__` key | B19 |
+| `z.emoji()` runs in linear time; the earlier regex was exponential | a hostile string of 40 emoji and one letter fails at once | B28 |
+| `z.flattenError()` handles a failing key named like an `Object.prototype` member | a bad `constructor` key in a record appears in `fieldErrors`; it threw a `TypeError` before | B29 |
 | `z.ipv6()` and `z.ulid()` are stricter, and `z.httpUrl()` checks host length | `"::1\n"` fails `z.ipv6()`; a ULID that starts with `8` fails | B20 |
 | Cyclic input parses through a recursive schema | an object that contains itself parses | S1 |
 
@@ -52,6 +55,7 @@ The Test column names the test in `.github/check/claims.test.ts` that shows the 
 
 | Change | Result on 4.6.7 | Test |
 |---|---|---|
+| Since 4.6.6, an array, set or map over its leading `.max()` reports only `too_big`; elements and later refinements do not run | `z.array(z.string()).max(3)` gives one issue for 1,000 numbers | N5 |
 | Error maps run when `result.error` is first read, not at parse time; `.parse()` is unchanged | `safeParse()`, then `z.config(z.locales.fr())`, then read the message: it is French | B21 |
 | `z.emoji()` needs a pictograph, a regional indicator or a keycap | `"123"` fails | B22 |
 | `.options` of a numeric TypeScript enum lists only the values | `[0, 1, 2]`, not the reverse-mapping names | B23 |

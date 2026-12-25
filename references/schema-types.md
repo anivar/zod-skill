@@ -67,15 +67,15 @@ Each format is its own schema. The method forms (`z.string().email()`) are depre
 
 ```typescript
 z.email()          // stricter than the RFC, roughly Gmail's rules; pass { pattern } to change it
-z.url()            // any WHATWG URL, including "mailto:" and "http://localhost"
-z.httpUrl()        // http or https, with a valid domain
+z.url()            // any WHATWG URL, including "javascript:", "data:" and "http://localhost"
+z.httpUrl()        // http or https, with a valid domain; use it for links
 z.hostname()
 z.uuid()           // RFC 9562 variant bits, any version; z.uuidv4(), z.uuidv6(), z.uuidv7()
 z.guid()           // any 8-4-4-4-12 hex string
 z.cuid2()
 z.ulid()
 z.nanoid()
-z.emoji()          // one emoji character
+z.emoji()          // one or more emoji
 z.e164()           // E.164 phone number
 z.ipv4()
 z.ipv6()
@@ -85,7 +85,7 @@ z.cidrv6()
 z.base64()
 z.base64url()      // no padding
 z.hex()
-z.jwt()
+z.jwt()            // format only: accepts an unsigned or forged token; verify it with a JWT library
 z.creditCard()     // Luhn checksum
 z.currencyCode()   // ISO 4217
 z.iban()           // ISO 7064 mod-97 checksum
@@ -239,7 +239,7 @@ z.literal(["red", "green"]) // either value
 z.file()                                 // File instance
 z.file().min(1024)                       // minimum .size in bytes
 z.file().max(5 * 1024 * 1024)            // maximum .size (5 MB)
-z.file().mime("image/png")               // MIME type
+z.file().mime("image/png")               // MIME type, as the client declares it; the content is not read
 z.file().mime(["image/png", "image/jpeg"]) // one of several MIME types
 ```
 

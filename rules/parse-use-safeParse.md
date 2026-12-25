@@ -44,4 +44,4 @@ function validateInput(data: unknown) {
 
 ## Why
 
-`safeParse()` returns a discriminated union `{ success: true, data } | { success: false, error }`. No exceptions, no try/catch, no risk of catching unrelated errors. Use `parse()` only when invalid data is truly exceptional (e.g., internal config that should never be wrong). When you need only a yes or no, `.validate()` returns a boolean without building an error (zod.dev/basics). `ZodError.errors` from Zod 3 is removed; read `.issues`.
+`safeParse()` returns a discriminated union `{ success: true, data } | { success: false, error }`. There is no `ZodError` to catch. Three things still throw: an error from your own refinement or transform (`refine-never-throw`), `$ZodAsyncError` when one of them is async (`parse-async-required`), and a `RangeError` on very deeply nested input (`schema-bound-input`). Use `parse()` only when invalid data is truly exceptional (e.g., internal config that should never be wrong). When you need only a yes or no, `.validate()` returns a boolean without building an error (zod.dev/basics). `ZodError.errors` from Zod 3 is removed; read `.issues`.

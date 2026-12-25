@@ -494,6 +494,22 @@ describe("B: behaviour changes by release (references/behaviour-changes.md)", ()
   test("B26 an email in a template literal does not check the text after it", () => {
     expect(z.templateLiteral([z.email(), "|", z.string()]).safeParse("a@b.cc|a..b").success).toBe(true);
   });
+  test("B27 loose and catchall objects do not take a prototype from the input", () => {
+    const body = JSON.parse('{"__proto__":{"admin":true}}');
+    for (const S of [z.looseObject({}), z.object({}).catchall(z.any()), z.record(z.string(), z.any())]) {
+      const out = S.parse(body) as Record<string, unknown>;
+      expect([out.admin, Object.getPrototypeOf(out) === Object.prototype]).toEqual([undefined, true]);
+    }
+  });
+  test("B28 z.emoji() is linear and accepts several emoji", () => {
+    expect(z.core.regexes.emoji().source).not.toContain("|");
+    expect(z.emoji().safeParse("\u{1F9B0}".repeat(40) + "x").success).toBe(false);
+    expect(z.emoji().safeParse("😀😀").success).toBe(true);
+  });
+  test("B29 flattenError handles a key named constructor", () => {
+    const err = z.record(z.string(), z.array(z.number())).safeParse(JSON.parse('{"constructor":["x"]}')).error!;
+    expect(Object.keys(z.flattenError(err).fieldErrors)).toEqual(["constructor"]);
+  });
   test("B every row of behaviour-changes.md names a test that exists, or says Type-level or Not run", () => {
     const file = docs.find((d) => d.file === "references/behaviour-changes.md");
     expect(file).toBeDefined();
@@ -614,8 +630,8 @@ describe("K: codecs (references/codecs.md)", () => {
     }
   })();
   const bytes = (u: unknown) => [...(u as Uint8Array)];
-  test("K6 the docs list 16 recipes; the block defines the 15 that the first example does not", () => {
-    expect(Object.keys(recipes).length).toBe(15);
+  test("K6 the docs list 16 recipes; the block defines the 15 that the first example does not, and one helper", () => {
+    expect(Object.keys(recipes).filter((n) => n !== "evenHex").length).toBe(15);
   });
   test("K7 number and integer recipes", () => {
     expect(recipes.stringToNumber.decode("42.5")).toBe(42.5);
@@ -655,6 +671,14 @@ describe("K: codecs (references/codecs.md)", () => {
     expect(recipes.stringToHttpURL.safeDecode("mailto:a@b.co").success).toBe(false);
     expect(recipes.uriComponent.decode("Hello%20World%21")).toBe("Hello World!");
     expect(recipes.uriComponent.encode("Hello World!")).toBe("Hello%20World!");
+  });
+  test("K12 recipes report hostile input as an issue; the docs' forms throw", () => {
+    for (const [name, value] of [["stringToBigInt", "abc"], ["stringToBigInt", "1".repeat(101)], ["hexToBytes", "abc"], ["uriComponent", "%"]] as const)
+      expect(recipes[name].safeDecode(value).success).toBe(false);
+    expect(recipes.stringToBigInt.decode("-5")).toBe(-5n);
+    expect(JSON.stringify(recipes.jsonCodec(z.string()).safeDecode("hunter2").error?.issues)).not.toContain("hunter2");
+    expect(() => z.codec(z.string(), z.bigint(), { decode: (v) => BigInt(v), encode: String }).safeDecode("abc")).toThrow(SyntaxError);
+    expect(() => z.util.hexToUint8Array("abc")).toThrow();
   });
 });
 
@@ -783,6 +807,121 @@ guard(
   /^\s*(\/\/|z\.|[A-Za-z]+\.(de|en)code|[a-z]\w*\.(safe)?[Pp]arse|const |expect|\|.*`"20)|new Date\(|"20\d\d-\d\d-\d\d/,
   "all",
 );
+
+describe("N: untrusted input", () => {
+  // Counts how many elements a schema visits before it gives up.
+  const probe = () => {
+    let seen = 0;
+    return { item: z.string().refine(() => (seen++, false)), seen: () => seen };
+  };
+  const many = Array.from({ length: 1000 }, (_, i) => `x${i}`);
+  test("N5 schema-bound-input: a leading .max() stops before the elements; a late one, .superRefine() or none does not", () => {
+    const run = (build: (item: z.ZodType) => z.ZodType, value: unknown = many) => {
+      const p = probe();
+      const r = build(p.item).safeParse(value);
+      return [p.seen(), r.error?.issues.length];
+    };
+    expect(run((i) => z.array(i).max(10))).toEqual([0, 1]);
+    expect(run((i) => z.array(i).max(10).refine(() => true))).toEqual([0, 1]);
+    expect(run((i) => z.set(i).max(10), new Set(many))).toEqual([0, 1]);
+    expect(run((i) => z.map(z.string(), i).max(10), new Map(many.map((k) => [k, k])))).toEqual([0, 1]);
+    expect(run((i) => z.array(i))).toEqual([1000, 1000]);
+    expect(run((i) => z.array(i).refine(() => true).max(10))[0]).toBe(1000);
+    expect(run((i) => z.array(i).superRefine((v, ctx) => { if (v.length > 10) ctx.addIssue({ code: "custom", message: "m", input: v }); }))[0]).toBe(1000);
+    const entries = Object.fromEntries(many.map((k) => [k, k]));
+    expect((z.record(z.string(), z.string()) as unknown as Record<string, unknown>).max).toBeUndefined();
+    expect(run((i) => z.record(z.string(), i), entries)).toEqual([1000, 1000]);
+    expect(run((i) => z.custom<Record<string, unknown>>((v) => typeof v === "object" && v !== null && Object.keys(v).length <= 50, { abort: true }).pipe(z.record(z.string(), i)), entries)).toEqual([0, 1]);
+  });
+  test("N6 schema-bound-input: deep input throws out of safeParse(); the depth check turns it into an issue", () => {
+    const withinDepth = (value: unknown, max: number): boolean => {
+      let level: unknown[] = [value];
+      for (let depth = 0; level.length > 0; depth++) {
+        if (depth > max) return false;
+        level = level.flatMap((v) => (typeof v === "object" && v !== null ? Object.values(v) : []));
+      }
+      return true;
+    };
+    let deep: unknown = [];
+    for (let i = 0; i < 50_000; i++) deep = [deep];
+    expect(() => z.json().safeParse(deep)).toThrow(RangeError);
+    const Metadata = z.unknown().refine((v) => withinDepth(v, 32), { error: "Nested too deeply", abort: true }).pipe(z.json());
+    expect(Metadata.safeParse(deep).error?.issues.map((i) => i.message)).toEqual(["Nested too deeply"]);
+    expect(Metadata.parse({ a: [1, { b: null }] })).toEqual({ a: [1, { b: null }] });
+  });
+  test("N7 parse-async-required: abort: true keeps the async refinement off invalid input", async () => {
+    let calls = 0;
+    const lookup = async () => (calls++, true);
+    await z.email().refine(lookup).safeParseAsync("notemail");
+    expect(calls).toBe(1);
+    await z.email({ abort: true }).refine(lookup).safeParseAsync("notemail");
+    expect(calls).toBe(1);
+    await z.email({ abort: true }).refine(lookup).safeParseAsync("a@b.co");
+    expect(calls).toBe(2);
+  });
+  test("N8 error-input-security: values stay out of issues without reportInput; key names do not", () => {
+    const flat = (r: { error?: z.ZodError }) => JSON.stringify(r.error?.issues);
+    expect(flat(z.object({ p: z.enum(["a"]), q: z.literal("b"), r: z.email() }).safeParse({ p: "hunter2", q: "hunter2", r: "hunter2" }))).not.toContain("hunter2");
+    expect(z.strictObject({}).safeParse({ hunter2: 1 }).error?.issues[0]?.message).toContain("hunter2");
+    expect(z.record(z.string(), z.number()).safeParse({ hunter2: "x" }).error?.issues[0]?.path).toEqual(["hunter2"]);
+  });
+  test("N9 formats check shape only: url schemes, unsigned JWTs, declared MIME types", () => {
+    expect([z.url().safeParse("javascript:alert(1)").success, z.httpUrl().safeParse("javascript:alert(1)").success]).toEqual([true, false]);
+    expect(z.httpUrl().safeParse("http://metadata.google.internal/").success).toBe(true);
+    const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    expect(z.jwt().safeParse(`${b64({ alg: "none", typ: "JWT" })}.${b64({ admin: true })}.`).success).toBe(true);
+    expect(z.file().mime("image/png").safeParse(new File(["<script>"], "x.html", { type: "image/png" })).success).toBe(true);
+  });
+  test("N10 fromJSONSchema accepts anything without a type, and keeps a pattern as a RegExp", () => {
+    expect(z.fromJSONSchema({ required: ["a"], properties: { a: { type: "string" } } }).safeParse({}).success).toBe(true);
+    expect(z.fromJSONSchema({ type: "string", pattern: "^(a+)+$" }).safeParse("aab").success).toBe(false);
+  });
+  test("N11 perf-reuse-schemas: a field added later passes through .omit() and not through .pick()", () => {
+    const User = z.object({ id: z.string(), name: z.string(), isAdmin: z.boolean() });
+    const body = { id: "1", name: "a", isAdmin: true };
+    expect(User.omit({ id: true }).parse(body)).toHaveProperty("isAdmin");
+    expect(User.pick({ name: true }).parse(body)).toEqual({ name: "a" });
+  });
+  test("N13 perf-zod-mini: without a memoizer a recursive union is exponential in the depth", () => {
+    const visits = (depth: number) => {
+      let n = 0;
+      const Leaf = zm.object({ t: zm.literal("leaf"), v: zm.string().check(zm.refine(() => (n++, false))) });
+      const Node: zm.ZodMiniType = zm.lazy(() => zm.union([Leaf, zm.object({ t: zm.literal("a"), next: Node }), zm.object({ t: zm.string(), next: Node })]));
+      let value: unknown = { t: "leaf", v: "x" };
+      for (let i = 0; i < depth; i++) value = { t: "a", next: value };
+      expect(Node.safeParse(value).success).toBe(false);
+      return n;
+    };
+    // Classic Zod registers its memoizer in the shared config when it loads, so take it out for this test.
+    const before = zm.config().memoizer;
+    try {
+      zm.config({ memoizer: undefined });
+      expect([visits(4), visits(8)]).toEqual([16, 256]);
+      zm.config({ memoizer: zm.memoizer() });
+      expect(visits(8)).toBe(visits(4));
+    } finally {
+      zm.config({ memoizer: before });
+    }
+  });
+  test("N14 metadata-and-json-schema and refinements: ignored keywords, map keys, a transform after a failed check", async () => {
+    expect(z.fromJSONSchema({ minimum: 5 }).safeParse(1).success).toBe(true);
+    expect(z.fromJSONSchema({ enum: ["a"] }).safeParse("b").success).toBe(false);
+    expect(JSON.stringify(z.map(z.object({ k: z.string() }), z.number()).safeParse(new Map([[{ k: "hunter2" }, "x"]])).error?.issues)).toContain("hunter2");
+    let calls = 0;
+    await z.string().max(3).transform(async () => ++calls).safeParseAsync("abcdef");
+    expect(calls).toBe(0);
+    let length = 0;
+    const see = (v: string) => ((length = v.length), true);
+    z.string().max(3, { abort: true }).refine(see).safeParse("abcdefgh");
+    expect(length).toBe(0);
+    z.string().max(3).refine(see).safeParse("abcdefgh");
+    expect(length).toBe(8);
+  });
+  guard("N8", "no claim that Zod 3 issues never carry input", /never puts the input value on an issue|does not report the input value/, "all", undefined, "all");
+  guard("N6", "no claim that safeParse() never throws", /union — never throws|No exceptions, no try/);
+  guard("N11", "no create or response schema derived with .omit()", /const User(Create|Response) = User\.omit/, "code", undefined, "all");
+  guard("N12", "no caught error message forwarded into an issue", /message: err instanceof Error \? err\.message/, "code", undefined, "all");
+});
 
 describe("V: Zod 3 (v3/references/zod-3.md, v3/rules/*.md), proved on the zod3 alias", () => {
   type Result = { success: boolean; error?: { issues: { code: string; path: PropertyKey[]; message: string }[] } };
@@ -1008,13 +1147,13 @@ describe("V: Zod 3 (v3/references/zod-3.md, v3/rules/*.md), proved on the zod3 a
     const JsonText = z3.string().transform((text, ctx) => {
       try {
         return JSON.parse(text) as unknown;
-      } catch (err) {
-        ctx.addIssue({ code: z3.ZodIssueCode.custom, message: err instanceof Error ? err.message : "Invalid JSON" });
+      } catch {
+        ctx.addIssue({ code: z3.ZodIssueCode.custom, message: "Invalid JSON" });
         return z3.NEVER;
       }
     });
     expect(JsonText.pipe(Body).parse('{"name":"Ada"}')).toEqual({ name: "Ada" });
-    expect(issues(JsonText.pipe(Body).safeParse("{bad")).length).toBe(1);
+    expect(issues(JsonText.pipe(Body).safeParse("{bad"))).toEqual(["custom: Invalid JSON"]);
     expect([z3.coerce.number().parse("0x50"), z3.coerce.number().parse(" 80 ")]).toEqual([80, 80]);
     expect(z3.string().regex(/^\d+$/).transform(Number).pipe(z3.number().int().min(1).max(65535)).safeParse("0x50").success).toBe(false);
     expect([z3.string().datetime({ offset: true }).safeParse("2024-01-01T10:00:00+02:00").success, z3.string().datetime().safeParse("2024-01-01T10:00:00+02:00").success]).toEqual([true, false]);
@@ -1054,6 +1193,109 @@ describe("V: Zod 3 (v3/references/zod-3.md, v3/rules/*.md), proved on the zod3 a
     expect(() => (z3.discriminatedUnion as unknown as (k: string, o: unknown[]) => unknown)("t", [inner, z3.object({ t: z3.literal("c") })])).toThrow(TypeError);
     const Nested4 = z.discriminatedUnion("t", [z.discriminatedUnion("t", [z.object({ t: z.literal("a") }), z.object({ t: z.literal("b") })]), z.object({ t: z.literal("c") })]);
     expect(Nested4.safeParse({ t: "a" }).success).toBe(true);
+  });
+
+  test("V20 GHSA-mrhx-c7xc-m3w5: 3.25.76, its zod/v4, and zod/v3 in zod 4.6.7 check every element past .max(); a pipe stops first", () => {
+    const bad = Array.from({ length: 1000 }, () => 0);
+    expect(z3.array(z3.string()).max(3).safeParse(bad).error?.issues.length).toBe(1001);
+    expect(z3v4.array(z3v4.string()).max(3).safeParse(bad).error?.issues.length).toBe(1001);
+    expect(z4v3.array(z4v3.string()).max(3).safeParse(bad).error?.issues.length).toBe(1001);
+    expect(z.array(z.string()).max(3).safeParse(bad).error?.issues.length).toBe(1);
+    for (const v3 of [z3, z4v3 as unknown as typeof z3]) {
+      const Bounded = v3.array(v3.unknown()).max(3).pipe(v3.array(v3.string()));
+      expect(Bounded.safeParse(bad).error?.issues.map((i) => i.code)).toEqual(["too_big"]);
+      expect(Bounded.parse(["a"])).toEqual(["a"]);
+    }
+  });
+
+  test("V21 3.25.76 .flatten() and .format() throw on an inherited key name; zod/v3 in 4.6.7 does not", () => {
+    for (const key of ["constructor", "toString", "__proto__"]) {
+      const body = JSON.parse(`{"host":"a","${key}":1}`);
+      const old = z3.object({ host: z3.string() }).catchall(z3.string()).safeParse(body).error!;
+      expect(() => old.flatten()).toThrow(TypeError);
+      expect(() => old.format()).toThrow(TypeError);
+      const now = z4v3.object({ host: z4v3.string() }).catchall(z4v3.string()).safeParse(body).error!;
+      expect(Object.keys(now.flatten().fieldErrors)).toEqual([key]);
+    }
+    const body = JSON.parse('{"__proto__":{"zodPolluted":1}}');
+    try {
+      z3.record(z3.object({ zodPolluted: z3.string() })).safeParse(body).error!.format();
+      expect("zodPolluted" in {}).toBe(true);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).zodPolluted;
+    }
+    try {
+      z4v3.record(z4v3.object({ zodPolluted: z4v3.string() })).safeParse(body).error!.format();
+      expect("zodPolluted" in {}).toBe(false);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).zodPolluted;
+    }
+  });
+
+  test("V22 Zod 3 enum and literal issues carry the input value; an enum message repeats it", () => {
+    const err = z3.object({ p: z3.enum(["a"]) }).safeParse({ p: "hunter2" }).error!;
+    expect((err.issues[0] as { received?: unknown }).received).toBe("hunter2");
+    expect(err.flatten().fieldErrors.p).toEqual(["Invalid enum value. Expected 'a', received 'hunter2'"]);
+    expect((z3.literal("a").safeParse("hunter2").error!.issues[0] as { received?: unknown }).received).toBe("hunter2");
+    const quiet = z3.object({ p: z3.enum(["a"], { message: "Invalid option" }) }).safeParse({ p: "hunter2" }).error!;
+    expect(quiet.flatten().fieldErrors.p).toEqual(["Invalid option"]);
+    expect(z3.object({}).strict().safeParse({ hunter2: 1 }).error!.flatten().formErrors[0]).toContain("hunter2");
+  });
+
+  test("V23 deep acyclic input overflows z.lazy() in Zod 3; .url() accepts javascript:; .nonnegative() accepts Infinity", () => {
+    const Node: z3.ZodTypeAny = z3.object({ children: z3.lazy(() => z3.array(Node)) });
+    let deep: unknown = { children: [] };
+    for (let i = 0; i < 50_000; i++) deep = { children: [deep] };
+    expect(() => Node.safeParse(deep)).toThrow(RangeError);
+    expect(z3.string().url().safeParse("javascript:alert(1)").success).toBe(true);
+    const total = JSON.parse('{"t":1e999}').t;
+    expect([z3.number().nonnegative().safeParse(total).success, z3.number().nonnegative().finite().safeParse(total).success]).toEqual([true, false]);
+  });
+
+  test("V24 a recursive z.union() is exponential in the depth in Zod 3; a discriminated union and Zod 4 are not", () => {
+    const visits = (lib: typeof z3, kind: "union" | "discriminated", depth: number) => {
+      let n = 0;
+      const Leaf = lib.object({ t: lib.literal("leaf"), v: lib.string().refine(() => (n++, false)) });
+      const Node: z3.ZodTypeAny = lib.lazy(() => {
+        const a = lib.object({ t: lib.literal("a"), next: Node });
+        const b = lib.object({ t: lib.enum(["a2", "b"]), next: Node });
+        const c = lib.object({ t: lib.string(), next: Node });
+        return kind === "union" ? lib.union([Leaf, a, c]) : lib.discriminatedUnion("t", [Leaf, a, b]);
+      });
+      let value: unknown = { t: "leaf", v: "x" };
+      for (let i = 0; i < depth; i++) value = { t: "a", next: value };
+      expect(Node.safeParse(value).success).toBe(false);
+      return n;
+    };
+    for (const lib of [z3, z4v3 as unknown as typeof z3]) {
+      expect([visits(lib, "union", 4), visits(lib, "union", 6)]).toEqual([16, 64]);
+      expect(visits(lib, "discriminated", 6)).toBe(1);
+    }
+    const zod4 = z as unknown as typeof z3;
+    expect(visits(zod4, "union", 12)).toBe(visits(zod4, "union", 4));
+  });
+
+  test("V25 .emoji() is one backtracking alternation in 3.25.76 and one character class in zod/v3 of the zod 4 pin", () => {
+    const source = (spec: string) => /_emojiRegex = `([^`]+)`/.exec(readFileSync(join(dirname(Bun.resolveSync(`${spec}/package.json`, import.meta.dir)), "v3/types.js"), "utf8"))?.[1];
+    expect(source("zod3")).toContain("|");
+    expect(source("zod")).toBeDefined();
+    expect(source("zod")).not.toContain("|");
+    const Emoji = z3.string().regex(/^[\p{Extended_Pictographic}\p{Emoji_Component}]+$/u);
+    expect([Emoji.safeParse("👍🏽").success, Emoji.safeParse("\u{1F9B0}".repeat(40) + "x").success]).toEqual([true, false]);
+  });
+
+  test("V26 Zod 3: an async refinement runs on a failed .email(); behind .pipe() it does not; bounded recipes", async () => {
+    let calls = 0;
+    const lookup = async () => (calls++, true);
+    await z3.string().email().refine(lookup).safeParseAsync("notemail");
+    expect(calls).toBe(1);
+    const Piped = z3.string().email().pipe(z3.string().refine(lookup));
+    await Piped.safeParseAsync("notemail");
+    expect(calls).toBe(1);
+    expect((await Piped.safeParseAsync("a@b.co")).success).toBe(true);
+    const Labels = z3.record(z3.unknown()).refine((v) => Object.keys(v).length <= 2, { message: "Too many keys" }).pipe(z3.record(z3.string(), z3.string()));
+    expect(issues(Labels.safeParse({ a: 1, b: 2, c: 3 }))).toEqual(["custom: Too many keys"]);
+    expect(Labels.parse({ a: "x" })).toEqual({ a: "x" });
   });
 
   test("V every row of the zod-3.md behaviour table names a test that exists, or says Type-level", () => {

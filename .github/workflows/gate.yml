@@ -1,7 +1,8 @@
 # Compiles every TypeScript block in the skill against its Zod (Zod 4, and Zod 3 for the files under v3/),
 # runs the behaviour claims, and checks that AGENTS.md and v3/AGENTS.md are generated from the current
 # rules. The weekly job runs the same checks against zod@latest and the latest Zod 3 release, so a new
-# release on either line that breaks a claim fails visibly. A release of the skill stays a manual step.
+# release on either line that breaks a claim fails visibly. It also audits the check's own dependencies.
+# A release of the skill stays a manual step.
 name: gate
 
 on:
@@ -24,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: Install the pinned zod, TypeScript and example libraries
         working-directory: .github/check
         run: bun install --frozen-lockfile
@@ -41,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: Install, then move zod to the latest release and zod3 to the latest 3.x
         working-directory: .github/check
         run: |
@@ -53,3 +54,19 @@ jobs:
       - name: Blocks and claims against zod@latest and the latest Zod 3
         working-directory: .github/check
         run: bun blocks.ts && bun test claims.test.ts
+
+  # Weekly rather than on pull requests, so a new advisory does not block an unrelated change.
+  audit:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      # The ignored advisory covers every Zod 3 release, and the check pins one on purpose (zod3, 3.25.76).
+      - name: Audit the check's dependencies
+        working-directory: .github/check
+        run: bun audit --ignore GHSA-mrhx-c7xc-m3w5

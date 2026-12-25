@@ -52,3 +52,5 @@ const Headers = z.object({ host: z.string() }).catchall(z.string())
 | `.catchall(schema)` | Each parsed with `schema` | `.catchall(schema)` |
 
 The migration guide (zod.dev/v4/changelog) keeps `.strict()` and `.passthrough()` in Zod 4 as legacy methods and deprecates `.strip()`, so a file that moves to `zod/v4` keeps compiling while it is rewritten.
+
+On 3.25.76, `.flatten()` and `.format()` throw a `TypeError` when a failing key under `.catchall()` or `z.record()` is named `constructor` or `__proto__`, and `.format()` on a record of objects can write to `Object.prototype` (V21). `zod/v3` from `zod@^4.6.6` fixes both; on 3.25.76, build the response from `.issues`.

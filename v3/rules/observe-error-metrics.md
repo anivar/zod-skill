@@ -45,6 +45,7 @@ function trackedSafeParse<T extends z.ZodTypeAny>(
 
   if (!result.success) {
     metrics.increment("zod.validation.failure", { schema: schemaName })
+    // Only for objects with a fixed shape: the keys of a z.record() come from the caller
     const flat = result.error.flatten()
     for (const field of Object.keys(flat.fieldErrors)) {
       metrics.increment("zod.validation.field_error", { schema: schemaName, field })

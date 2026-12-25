@@ -28,7 +28,7 @@ const EvenNumber = z.number().refine((n) => n % 2 === 0, {
 })
 
 // Async refinement — must use parseAsync/safeParseAsync
-const UniqueEmail = z.email().refine(
+const UniqueEmail = z.email({ abort: true }).refine(
   async (email) => !(await db.exists(email)),
   { error: "Email taken" }
 )
@@ -204,19 +204,23 @@ When any refinement or transform is async, you must use `parseAsync()` or `safeP
 
 ```typescript
 const Schema = z.object({
-  email: z.email().refine(
+  email: z.email({ abort: true }).refine(
     async (email) => !(await db.exists(email)),
     { error: "Taken" }
   ),
-  avatar: z.url().transform(async (url) => {
-    const res = await fetch(url)
-    return res.blob()
-  }),
+  handle: z.string().max(30).transform(async (handle) => ({
+    handle,
+    taken: await db.exists(handle),
+  })),
 })
 
 // REQUIRED: async parse
 const result = await Schema.safeParseAsync(data)
 ```
+
+`abort: true` stops a malformed value before the lookup; without it an async refinement runs on input that already failed. A transform never does.
+
+Do not `fetch()` a caller's URL inside a schema. `z.url()` accepts any host, `z.httpUrl()` accepts names that resolve to internal addresses, and a failed `fetch()` escapes `safeParseAsync()` as a `TypeError`. Fetch after the parse, behind an allowlist of hosts.
 
 ## Issue Codes
 
