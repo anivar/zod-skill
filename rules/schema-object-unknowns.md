@@ -55,4 +55,4 @@ const SafeConfig = z.object({
 |---------|-------------|----------|
 | `z.object()` | Strips | Sanitizing user input, you want only known fields |
 | `z.strictObject()` | Rejects (error) | API contracts, config validation — no surprises |
-| `z.looseObject()` | Preserves | Proxying data, forwarding payloads, middleware |
+| `z.looseObject()` | Preserves | Proxying data, forwarding payloads, middleware. Do not write the result to a database: an unknown `isAdmin` survives |

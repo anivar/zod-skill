@@ -3,7 +3,7 @@ name: zod
 description: >
   Zod 4 and Zod 3 rules for schema validation in TypeScript: parsing untrusted input with safeParse,
   object composition, refinements, transforms, codecs, branded types, error messages, JSON Schema,
-  v3 to v4 migration and schema tests. Baseline: zod ^4.6.0. Zod 3 projects: zod ^3.25.0. Use this
+  v3 to v4 migration and schema tests. Baseline: zod ^4.6.6. Zod 3 projects: zod ^3.25.0. Use this
   skill whenever code imports zod or the user writes, reviews, debugs or upgrades a schema, even if
   they never say "zod": form, env-var and API input validation in a project that has zod installed
   count. Training data often has the Zod 4 API wrong, so load this before writing a schema. Triggers
@@ -11,11 +11,11 @@ description: >
   Promise during synchronous parse", "schema validation", "zod v4", "zod/v3", "zod/mini",
   zod-schema-faker.
 license: MIT
-compatibility: "TypeScript ^5.5 projects using zod ^4.6.0 (checked against zod 4.6.7) or zod ^3.25.0 (checked against zod 3.25.76)"
+compatibility: "TypeScript ^5.5 projects using zod ^4.6.6 (checked against zod 4.6.7) or zod ^3.25.0 (checked against zod 3.25.76)"
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.2
+  version: 2.2.0
   tags: zod, validation, schema, typescript, parsing, type-inference, forms, api, testing, jest, vitest, zod3
 ---
 
@@ -34,10 +34,18 @@ Decide per file, before writing a schema. The import specifier wins; the install
 | `from "zod"`, and the lockfile resolves `zod` to 4.x | Zod 4 |
 | `from "zod"`, and the lockfile resolves `zod` to 3.x | Zod 3 |
 | No lockfile: the `zod` range in `package.json` (`^3.25.0` is Zod 3, `^4.0.0` is Zod 4) | By range |
-| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. Upgrading to `^3.25.0` stays on Zod 3 and adds `zod/v4` for a file-by-file migration |
+| The lockfile resolves `zod` below 3.25 (a range such as `^3.23.0`) | Zod 3, without the `zod/v3` and `zod/v4` subpaths. This skill's Zod 3 forms are checked on 3.25.76; `.pipe()`, `.cidr()` and Standard Schema arrived during 3.x, so check that an API exists in the installed version before using it. To stay on Zod 3 and migrate file by file, install `zod@^4.6.6` and import `zod/v3`; use `^3.25.0` where a peer dependency needs 3.x |
 | Nothing resolvable | Say so, default to Zod 4 (npm `latest`), and name the assumption in the change |
 
 Both package lines carry both APIs. `zod@3.25.x` exports Zod 4 at `zod/v4` and `zod/v4-mini`; `zod@4.x` exports Zod 3 at `zod/v3`; zod.dev/v4/versioning says the subpaths stay available. A library that accepts either declares `"zod": "^3.25.0 || ^4.0.0"` (zod.dev/v4/versioning) and follows zod.dev/library-authors.
+
+Versions below 4.6.6 lack fixes. For untrusted input:
+
+- `npm audit` reports every zod below 4.6.6, so all of 3.x, under GHSA-mrhx-c7xc-m3w5: an oversized array yields one issue per bad element. The CVE behind it was later rejected, because Zod only multiplies input the application already accepted. The answer is to bound the input (`schema-bound-input`), on every version.
+- `zod/v3` from `zod@^4.6.6` clears that finding and fixes two faults that 3.25.76 keeps: an exponential `.emoji()` regex, and `.flatten()` and `.format()` failing on keys such as `__proto__`. It does not bound arrays: a Zod 3 `.max()` still checks every element.
+- `zod/v4` imported from `zod@3.25.x` is an early Zod 4 without the later fixes. Recommend `zod@^4.6.6` for those files.
+
+Moving the package is the project's decision: name it in the change, and do not bump a dependency nobody asked you to touch.
 
 A Zod 4 file takes `rules/` and `references/` as written. For a Zod 3 file, read `v3/rules/<rule-id>.md` when it exists and apply that form; a rule with no Zod 3 file applies as written, and the check compiles those rules against Zod 3 to keep that true. Two rules have no Zod 3 form at all, `perf-compile` and `perf-zod-mini`; `v3/references/zod-3.md` lists them, with the API map by rule, the Zod 3 error model, and what parses differently between the versions. The `migrate-` rules describe the Zod 4 side of a migration: in a Zod 3 file their "Incorrect" forms are the correct forms until the file moves to `zod/v4`.
 
@@ -83,6 +91,7 @@ Zod is for **runtime type validation** — parsing untrusted data at system boun
 - `schema-union-discriminated` — Use `z.discriminatedUnion()` for tagged unions, not `z.union()`
 - `schema-coercion-pitfalls` — `z.coerce.boolean()` makes `"false"` → `true`; use `z.stringbool()`
 - `schema-recursive-types` — Use a getter for recursive schemas; cyclic input parses since 4.5
+- `schema-bound-input` — Put `.max()` first on untrusted arrays; cap record keys, nesting depth and the request body
 - `schema-json-string` — `z.json()` does not parse a string; decode JSON text with a codec
 
 ### 3. Architecture & Boundaries (CRITICAL/HIGH)
@@ -101,7 +110,7 @@ Zod is for **runtime type validation** — parsing untrusted data at system boun
 
 - `error-custom-messages` — Use the `error` parameter; `required_error`/`invalid_type_error` are gone, `message` is deprecated
 - `error-formatting` — `z.flattenError()` for forms, `z.treeifyError()` for nested; `formatError` deprecated
-- `error-input-security` — Never use `reportInput: true` in production; leaks sensitive data
+- `error-input-security` — Never use `reportInput: true` in production; leaks sensitive data; key names reach errors without it
 
 ### 6. Observability (HIGH/MEDIUM)
 
@@ -111,7 +120,7 @@ Zod is for **runtime type validation** — parsing untrusted data at system boun
 ### 7. Performance & Composition (MEDIUM)
 
 - `perf-extend-spread` — Use `{ ...Schema.shape }` spread over chained `.extend()` for large schemas
-- `perf-reuse-schemas` — Define once, derive with `.pick()`, `.omit()`, `.partial()`
+- `perf-reuse-schemas` — Define once, derive with `.pick()` and `.partial()`; `.omit()` exposes fields added later
 - `perf-zod-mini` — Use Zod Mini (`zod/mini`) only under a strict client bundle budget; load a locale
 - `perf-compile` — Compile the final schema with `z.compile()`; prove it compiled with `strict: true` in a test
 

@@ -131,7 +131,7 @@ const stringToInt = z.codec(z.string().regex(z.regexes.integer), z.int(), {
   encode: (num) => num.toString(),
 })
 
-const stringToBigInt = z.codec(z.string(), z.bigint(), {
+const stringToBigInt = z.codec(z.string().max(100).regex(/^-?\d+$/), z.bigint(), {
   decode: (str) => BigInt(str),
   encode: (bigint) => bigint.toString(),
 })
@@ -156,13 +156,8 @@ const jsonCodec = <T extends z.core.$ZodType>(schema: T) =>
     decode: (jsonString, ctx) => {
       try {
         return JSON.parse(jsonString)
-      } catch (err) {
-        ctx.issues.push({
-          code: "invalid_format",
-          format: "json",
-          input: jsonString,
-          message: err instanceof Error ? err.message : "Invalid JSON",
-        })
+      } catch {
+        ctx.issues.push({ code: "invalid_format", format: "json", input: jsonString, message: "Invalid JSON" })
         return z.NEVER
       }
     },
@@ -189,7 +184,9 @@ const base64urlToBytes = z.codec(z.base64url(), z.instanceof(Uint8Array), {
   encode: (bytes) => z.util.uint8ArrayToBase64url(bytes),
 })
 
-const hexToBytes = z.codec(z.hex(), z.instanceof(Uint8Array), {
+const evenHex = z.hex().refine((hex) => hex.length % 2 === 0, { error: "Odd number of hex digits", abort: true })
+
+const hexToBytes = z.codec(evenHex, z.instanceof(Uint8Array), {
   decode: (hexString) => z.util.hexToUint8Array(hexString),
   encode: (bytes) => z.util.uint8ArrayToHex(bytes),
 })
@@ -205,12 +202,19 @@ const stringToHttpURL = z.codec(z.httpUrl(), z.instanceof(URL), {
 })
 
 const uriComponent = z.codec(z.string(), z.string(), {
-  decode: (encodedString) => decodeURIComponent(encodedString),
+  decode: (encodedString, ctx) => {
+    try {
+      return decodeURIComponent(encodedString)
+    } catch {
+      ctx.issues.push({ code: "invalid_format", format: "uri", input: encodedString, message: "Invalid URI encoding" })
+      return z.NEVER
+    }
+  },
   encode: (decodedString) => encodeURIComponent(decodedString),
 })
 ```
 
-`isoDatetimeToDate` is the first example on this page. The docs' `jsonCodec` catches `err: any`; this copy narrows the error instead, so it compiles under `strict` with `useUnknownInCatchVariables`.
+`isoDatetimeToDate` is the first example on this page. Four recipes differ from the docs so that untrusted input cannot throw out of `safeDecode()` or reach a log. As the docs print them, `stringToBigInt` throws a `SyntaxError` on `"abc"`, `hexToBytes` throws on an odd number of digits, `uriComponent` throws a `URIError` on `"%"`, and `jsonCodec` puts the `JSON.parse()` message, which quotes the input, on the issue.
 
 ```typescript
 stringToNumber.decode("42.5")                    // 42.5

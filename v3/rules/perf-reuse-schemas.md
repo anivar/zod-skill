@@ -1,7 +1,7 @@
 ---
 title: "Reuse Schemas with Composition (Zod 3)"
 impact: MEDIUM
-description: Define schemas once in Zod 3 and derive variants with .pick(), .omit(), .partial() and .required(); .deepPartial() is a method, and .exactPartial() does not exist.
+description: Define schemas once in Zod 3 and derive variants with .pick(), .partial() and .required(); .omit() lets fields added later through; .deepPartial() is a method, and .exactPartial() does not exist.
 tags: performance, composition, pick, omit, partial, zod3
 ---
 
@@ -36,11 +36,11 @@ const User = z.object({
   createdAt: z.date(),
 })
 
-const UserCreate = User.omit({ id: true, createdAt: true })
+const UserCreate = User.pick({ name: true, email: true, password: true })
 const UserUpdate = User.pick({ name: true, email: true }).partial()
-const UserResponse = User.omit({ password: true })
+const UserResponse = User.pick({ id: true, name: true, email: true, createdAt: true })
 ```
 
 ## Why
 
-`.pick()`, `.omit()`, `.partial()` and `.required()` derive from one base, so a change propagates. `.partial()` makes every key optional and accepts an explicit `undefined`; Zod 4's `.exactPartial()` makes the key omittable only. Zod 3's `.deepPartial()` method makes nested objects partial too, and its own typings already mark it deprecated; Zod 4 removes the method and, since 4.5, offers the function `z.deepPartial(schema)` instead (`rules/perf-reuse-schemas.md`).
+`.pick()`, `.omit()`, `.partial()` and `.required()` derive from one base, so a change propagates. Use `.pick()` for what a client may send and what it may read: `.omit()` lets every field added later through. `.partial()` makes every key optional and accepts an explicit `undefined`; Zod 4's `.exactPartial()` makes the key omittable only. Zod 3's `.deepPartial()` method makes nested objects partial too, and its own typings already mark it deprecated; Zod 4 removes the method and, since 4.5, offers the function `z.deepPartial(schema)` instead (`rules/perf-reuse-schemas.md`).

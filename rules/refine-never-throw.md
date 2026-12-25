@@ -40,7 +40,7 @@ const Password = z.string().superRefine((val, ctx) => {
 // GOOD: a transform reports a failure by pushing onto ctx.issues and returning z.NEVER
 const NumericString = z.string().transform((val, ctx) => {
   const n = Number(val)
-  if (Number.isNaN(n)) {
+  if (val.trim() === "" || !Number.isFinite(n)) {
     ctx.issues.push({ code: "custom", message: "Not a number", input: val })
     return z.NEVER
   }

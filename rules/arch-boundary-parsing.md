@@ -73,8 +73,8 @@ type Order = z.infer<typeof OrderSchema>
 |----------|--------------------------|
 | Express/Fastify route | In the route handler, before calling service functions |
 | tRPC | `.input(Schema)` — framework parses for you |
-| Next.js Server Action | At the top of the action function, before any logic |
-| React Hook Form | `zodResolver(Schema)` — resolver parses on submit |
+| Next.js Server Action | At the top of the action function, before any logic. Check authorization there too: anyone can POST to an action |
+| React Hook Form | `zodResolver(Schema)` — resolver parses on submit, for the user's benefit; the server parses again |
 | Environment variables | At app startup (e.g., `envSchema.parse(process.env)`) |
 | External API response | Immediately after `fetch()`, before using the data |
 | Database results | After query, if schema might drift from DB shape |

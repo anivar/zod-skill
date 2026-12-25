@@ -1,7 +1,7 @@
 ---
 title: Reuse Schemas with Composition
 impact: MEDIUM
-description: Define schemas once. Use .pick(), .omit(), .partial() to derive variants.
+description: Define schemas once. Use .pick() and .partial() to derive variants; .omit() lets fields added later through.
 tags: composition, pick, omit, partial, DRY
 ---
 
@@ -47,11 +47,11 @@ const User = z.object({
   createdAt: z.date(),
 })
 
-const UserCreate = User.omit({ id: true, createdAt: true })
+const UserCreate = User.pick({ name: true, email: true, password: true })
 const UserUpdate = User.pick({ name: true, email: true }).partial()
-const UserResponse = User.omit({ password: true })
+const UserResponse = User.pick({ id: true, name: true, email: true, createdAt: true })
 ```
 
 ## Why
 
-`pick()`, `omit()`, `partial()`, and `required()` derive new schemas from a base. Changes to the base propagate automatically to all derived schemas. The inferred types also stay in sync. `.exactPartial()` (Zod 4.5) makes keys omittable without accepting an explicit `undefined`, and `z.deepPartial()` makes nested objects partial too. `.partial()` and `z.deepPartial()` throw on an object that carries its own refinement.
+`pick()`, `omit()`, `partial()`, and `required()` derive new schemas from a base. Changes to the base propagate automatically to all derived schemas. The inferred types also stay in sync. Use `.pick()` for what a client may send and what it may read: with `.omit()`, an `isAdmin` or `resetToken` field added to `User` later is accepted from the client and returned to it. `.exactPartial()` (Zod 4.5) makes keys omittable without accepting an explicit `undefined`, and `z.deepPartial()` makes nested objects partial too. `.partial()` and `z.deepPartial()` throw on an object that carries its own refinement.

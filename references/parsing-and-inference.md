@@ -26,7 +26,7 @@ Use when invalid data is truly exceptional (internal config, constants).
 
 ### safeParse(data)
 
-Returns a discriminated union — never throws.
+Returns a discriminated union instead of throwing a `ZodError`. An error thrown by your own refinement or transform still escapes, and so do `$ZodAsyncError` when one of them is async and a `RangeError` on very deeply nested input (`schema-bound-input`).
 
 ```typescript
 const result = UserSchema.safeParse(data)
@@ -84,7 +84,7 @@ Use `.validateAsync()` for async refinements and transforms.
 | `validateAsync()` | No | Yes | The same, with async refinements |
 | `decode()` / `encode()` | Yes | No | Codecs: typed input, both directions (`safeDecode`, `decodeAsync` and so on also exist) |
 
-`.safeParse()` reports every issue, so its work grows with the input: a million invalid array elements produce a million issues. Bound such input with `.max()` or a body-size limit, or use `.validate()`.
+`.safeParse()` reports every issue, so its work grows with the input: a million invalid array elements produce a million issues. Bound such input with `.max()` before any refinement, on zod 4.6.6 or later, and with a body-size limit (`schema-bound-input`).
 
 ## Type Inference
 
@@ -95,7 +95,7 @@ Extracts the **output** type (after transforms).
 ```typescript
 const UserSchema = z.object({
   name: z.string(),
-  createdAt: z.string().transform((s) => new Date(s)),
+  createdAt: z.string().transform((s) => new Date(s)).pipe(z.date()), // z.date() rejects an Invalid Date
 })
 
 type User = z.infer<typeof UserSchema>
@@ -128,7 +128,7 @@ type User = z.output<typeof UserSchema>
 const FormSchema = z.object({
   age: z.string().pipe(z.coerce.number()),        // string → number
   active: z.stringbool(),                          // string → boolean
-  date: z.string().transform((s) => new Date(s)), // string → Date
+  date: z.string().transform((s) => new Date(s)).pipe(z.date()), // string → Date
 })
 
 type FormInput = z.input<typeof FormSchema>

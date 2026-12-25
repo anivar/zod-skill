@@ -28,9 +28,12 @@ const result = UniqueEmail.safeParse(input)
 ## Correct
 
 ```typescript
-const UniqueEmail = z.string().email().refine(
-  async (email) => !(await db.users.exists(email)),
-  { message: "Email already registered" }
+// .pipe() keeps the lookup from running on input that is not an email
+const UniqueEmail = z.string().email().pipe(
+  z.string().refine(
+    async (email) => !(await db.users.exists(email)),
+    { message: "Email already registered" }
+  )
 )
 
 // CORRECT: safeParseAsync for a schema with an async refinement
@@ -42,4 +45,4 @@ if (!result.success) {
 
 ## Why
 
-Zod separates sync and async parsing in both versions. The throw is not a `ZodError`, so a caller that relies on `safeParse()` never throwing gets an unhandled exception. Zod 3 has no `.validate()` or `.validateAsync()`; the boolean form is `(await schema.safeParseAsync(x)).success`. Test the async path: a happy-path test of another schema does not reach it.
+Zod separates sync and async parsing in both versions. The throw is not a `ZodError`, so a caller that relies on `safeParse()` never throwing gets an unhandled exception. Zod 3 has no `.validate()` or `.validateAsync()`; the boolean form is `(await schema.safeParseAsync(x)).success`. A failed check does not stop the refinements after it, and Zod 3 has no `abort` option on `.email()`, so without `.pipe()` every malformed string costs a database query (V26). Test the async path: a happy-path test of another schema does not reach it.

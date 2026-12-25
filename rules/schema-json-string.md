@@ -31,13 +31,9 @@ const jsonCodec = <T extends z.core.$ZodType>(schema: T) =>
     decode: (text, ctx) => {
       try {
         return JSON.parse(text)
-      } catch (err) {
-        ctx.issues.push({
-          code: "invalid_format",
-          format: "json",
-          input: text,
-          message: err instanceof Error ? err.message : "Invalid JSON",
-        })
+      } catch {
+        // not err.message: it quotes the input, and the message goes to logs and clients
+        ctx.issues.push({ code: "invalid_format", format: "json", input: text, message: "Invalid JSON" })
         return z.NEVER
       }
     },

@@ -16,7 +16,7 @@ Zod 4 form: `rules/arch-boundary-parsing.md`. The rule is the same; the error is
 ## Incorrect
 
 ```typescript
-const OrderSchema = z.object({ id: z.string(), total: z.number().nonnegative() })
+const OrderSchema = z.object({ id: z.string(), total: z.number().nonnegative().finite() })
 
 // BUG: domain logic handles unknown input and parsing
 function calculateDiscount(data: unknown) {
@@ -67,8 +67,8 @@ type Order = z.infer<typeof OrderSchema>
 |----------|--------------------------|
 | Express/Fastify route | In the route handler, before calling service functions |
 | tRPC | `.input(Schema)` — the framework parses for you |
-| Next.js Server Action | At the top of the action function |
-| React Hook Form | `zodResolver(Schema)` — the resolver parses on submit |
+| Next.js Server Action | At the top of the action function. Check authorization there too: anyone can POST to an action |
+| React Hook Form | `zodResolver(Schema)` — the resolver parses on submit, for the user's benefit; the server parses again |
 | Environment variables | At app startup |
 | External API response | Right after `fetch()`, before using the data |
 | Message queue consumer | At the top of the handler |

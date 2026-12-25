@@ -2,7 +2,7 @@
 
 Docs: zod.dev/v4/changelog, zod.dev/v4/versioning, the Zod 3 README and ERROR_HANDLING.md at tag v3.24.4 · Zod 3.25.76
 
-Read this in a file that uses the Zod 3 API (see "Which Zod" in `SKILL.md`). Every behaviour statement here names the test that ran it on zod 3.25.76 beside zod 4.6.7 (`.github/check/claims.test.ts`, ids V1 and so on); type-level statements are the `@ts-expect-error` lines in the Zod 3 rule files, compiled against the same release. 3.25.76 is the last Zod 3 release and the only one checked; `.pipe()`, `.cidr()` and Standard Schema arrived during the 3.x line, so the baseline is `^3.25.0`, not any 3.x.
+Read this in a file that uses the Zod 3 API (see "Which Zod" in `SKILL.md`). Every behaviour statement here names the test that ran it on zod 3.25.76 beside zod 4.6.7 (`.github/check/claims.test.ts`, ids V1 and so on); type-level statements are the `@ts-expect-error` lines in the Zod 3 rule files, compiled against the same release. 3.25.76 is the last Zod 3 release and the only one checked; `.pipe()`, `.cidr()` and Standard Schema arrived during the 3.x line, so the baseline is `^3.25.0`, not any 3.x. `zod/v3` in zod 4.6.7 gives the same results on every V test except where a row names a fix.
 
 ## Contents
 
@@ -25,6 +25,8 @@ Read this in a file that uses the Zod 3 API (see "Which Zod" in `SKILL.md`). Eve
 
 Both subpaths exist on both lines (V1). zod.dev/v4/versioning: no code changes were made between the last 3.25.x release and 4.0.0; the subpaths "will remain available forever"; Zod 3 "will continue to receive bug fixes & stability improvements". A library that accepts both declares `"zod": "^3.25.0 || ^4.0.0"`.
 
+The two `zod/v3` builds are no longer the same code. The one in 4.6.7 fixes the `.emoji()` regex (V25) and `.flatten()` and `.format()` on keys such as `constructor` and `__proto__` (V21), and 3.25.76, the last 3.x release, does not have those fixes. Neither stops at an exceeded `.max()` (V20). `npm audit` reports all of 3.x under GHSA-mrhx-c7xc-m3w5; "Which Zod" in `SKILL.md` says what that finding is worth.
+
 The import specifier decides. `from "zod/v4"` in a `zod@3.25` project is Zod 4 code; `from "zod/v3"` in a `zod@4` project is Zod 3 code. Only the bare `zod` specifier depends on the installed version.
 
 ## The API map, by rule
@@ -41,13 +43,14 @@ A rule with a file in `v3/rules/` has a Zod 3 form that differs in code. "Same" 
 | `schema-union-discriminated` | `invalid_union` issue at `["type"]`; `z.xor()` | `invalid_union_discriminator` at `["type"]` (V7); no `z.xor()` | `v3/rules/schema-union-discriminated.md` |
 | `schema-coercion-pitfalls` | `z.stringbool()` | No `z.stringbool()`; an enum of the accepted strings with a transform | `v3/rules/schema-coercion-pitfalls.md` |
 | `schema-recursive-types` | getter; cyclic input parses | `z.lazy()` with a `z.ZodType<T>` annotation; cyclic input overflows the stack (V12) | `v3/rules/schema-recursive-types.md` |
+| `schema-bound-input` | `.max()` before any refinement stops before the elements (4.6.6) | `.max()` still parses every element (V20); cap `z.array(z.unknown())`, then `.pipe()` | `v3/rules/schema-bound-input.md` |
 | `schema-json-string` | `z.json()`, a codec | No `z.json()` and no codec; a transform that reports bad JSON with `ctx.addIssue` | `v3/rules/schema-json-string.md` |
 | `refine-never-throw` | `ctx.issues.push()` in a transform | `ctx.addIssue()` and `z.NEVER`; no `ctx.issues` (V16) | `v3/rules/refine-never-throw.md` |
 | `refine-vs-transform` | `z.regexes.integer` | A regex literal; `.pipe()` exists | `v3/rules/refine-vs-transform.md` |
 | `refine-cross-field` | `error`, `when` | `message`; no `when` | `v3/rules/refine-cross-field.md` |
 | `error-custom-messages` | `error` | `message`, `required_error`, `invalid_type_error`, `errorMap`; `error` is ignored (V4) | `v3/rules/error-custom-messages.md` |
 | `error-formatting` | `z.flattenError()`, `z.treeifyError()`, `z.prettifyError()` | `error.flatten()`, `error.format()`; no top-level functions (V2, V6) | `v3/rules/error-formatting.md` |
-| `error-input-security` | `reportInput` puts the input on each issue | No `reportInput`; no `input` field; `invalid_type` carries the type name in `received` (V7) | `v3/rules/error-input-security.md` |
+| `error-input-security` | `reportInput` puts the input on each issue | No `reportInput`; no `input` field; `invalid_type` carries the type name in `received` (V7), enum and literal issues the input itself (V22) | `v3/rules/error-input-security.md` |
 | `perf-extend-spread` | `.extend()`, `.safeExtend()`, spread | `.extend()`, `.merge()`, spread; no `.safeExtend()` | `v3/rules/perf-extend-spread.md` |
 | `perf-reuse-schemas` | `.pick()`, `.omit()`, `.partial()`, `.exactPartial()`, `z.deepPartial()` | `.pick()`, `.omit()`, `.partial()`, `.deepPartial()` method; no `.exactPartial()` | `v3/rules/perf-reuse-schemas.md` |
 | `perf-zod-mini` | `zod/mini` | No Mini in Zod 3; `zod/v4-mini` on 3.25 is Zod 4 code | no Zod 3 form |
@@ -124,13 +127,13 @@ if (!result.success) {
 
 ### Issue codes
 
-`z.ZodIssueCode` holds these codes (V7). An issue has `code`, `path` and `message`, plus the fields in the table (V7, V18). There is no `input` field: Zod 3 does not report the input value.
+`z.ZodIssueCode` holds these codes (V7). An issue has `code`, `path` and `message`, plus the fields in the table (V7, V18). There is no `input` field, but enum and literal issues carry the input in `received` (V22).
 
 | Code | When | Fields | Zod 4 |
 |------|------|--------|-------|
 | `invalid_type` | Wrong type or missing key | `expected`, `received` (type names; `"undefined"` for a missing key) | `invalid_type`, with `expected` only |
 | `invalid_string` | A string format or `.regex()` failed | `validation` (`"email"`, `"regex"`, …) | `invalid_format` |
-| `invalid_literal`, `invalid_enum_value` | Not an allowed value | `expected`; `options` | `invalid_value` |
+| `invalid_literal`, `invalid_enum_value` | Not an allowed value | `received` (the input value); `expected` or `options` | `invalid_value` |
 | `invalid_union` | No branch matched | `unionErrors: ZodError[]` | `invalid_union`, with `errors` |
 | `invalid_union_discriminator` | Unknown discriminator value | `options` | `invalid_union` at the discriminator path |
 | `unrecognized_keys` | Unknown keys under `.strict()` | `keys` | `unrecognized_keys` |
@@ -151,7 +154,7 @@ The testing references (`references/testing.md`, `testing-api.md`, `testing-anti
 | `z.treeifyError(result.error)` | `result.error.format()`, whose shape is an `_errors` array per key |
 | `z.prettifyError(result.error)` | None; assert on `result.error.issues` |
 | Issue codes `invalid_format`, `invalid_value` | `invalid_string`, `invalid_enum_value` or `invalid_literal` (table above) |
-| `issue.input` | Absent: Zod 3 does not report the input value |
+| `issue.input` | Absent; enum and literal issues have the input in `received` (V22) |
 | `z.email()`, `z.int()` in a fixture schema | `z.string().email()`, `z.number().int()` |
 | `zod-schema-faker/v4` | The package root `zod-schema-faker`, the library's Zod 3 entry |
 | `z.toJSONSchema(schema)` in a snapshot test | `zodToJsonSchema(schema)` from `zod-to-json-schema` |
@@ -175,6 +178,8 @@ Each row names the test that measured it on 3.25.76 and 4.6.7.
 | `z.any()` and `z.unknown()` keys | optional at parse time | required (since 4.4) | V11 |
 | `z.record(z.enum([...]), v)` | keys optional | every key required; `z.partialRecord()` for optional | V11 |
 | `z.record(valueSchema)` | one argument allowed | two arguments required | V11 |
+| An array over its `.max()` | `too_big`, and every element is parsed | `too_big` only (since 4.6.6) | V20 |
+| A bad leaf in a recursive `z.union()` with two or more matching recursive members | exponential in the depth | linear (since 4.5) | V24 |
 | Cyclic input to a recursive schema | `RangeError`: stack overflow | parses (since 4.5) | V12 |
 | A getter in an object shape | runs; under `strict` TypeScript rejects it with TS7023 (implicit `any`) | the documented form | V12 |
 | `z.enum(TSEnum)` | TypeScript rejects it; with a cast the schema builds and the first parse throws `TypeError` | the documented form; `z.nativeEnum()` deprecated | V14 |
@@ -197,7 +202,7 @@ Each row names the test that measured it on 3.25.76 and 4.6.7.
 
 ## Moving a file from Zod 3 to Zod 4
 
-zod.dev/v4/versioning: upgrade to `zod@^3.25.0`, change the files you migrate to `from "zod/v4"`, and when every file has moved install `zod@^4.0.0`; the `zod/v4` imports keep working and can be rewritten to `zod`. The migration guide (zod.dev/v4/changelog) lists the breaking changes by impact and names a community codemod, `zod-v3-to-v4`.
+Install `zod@^4.6.6`, change every `from "zod"` to `from "zod/v3"`, then move the files one at a time to `from "zod"`. zod.dev/v4/versioning starts from `zod@^3.25.0` and `from "zod/v4"` instead. That also works, but until the last file has moved the project runs an early Zod 4 without the later fixes. Use it when a peer dependency still needs 3.x. The migration guide (zod.dev/v4/changelog) lists the breaking changes by impact and names a community codemod, `zod-v3-to-v4`.
 
 What to change in each file, in the order the migration guide gives:
 

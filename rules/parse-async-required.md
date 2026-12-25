@@ -26,7 +26,8 @@ const result = UniqueEmail.safeParse(input)
 ## Correct
 
 ```typescript
-const UniqueEmail = z.email().refine(
+// abort: true keeps the lookup from running on input that is not an email
+const UniqueEmail = z.email({ abort: true }).refine(
   async (email) => !(await db.users.exists(email)),
   { error: "Email already registered" }
 )
@@ -40,4 +41,4 @@ if (!result.success) {
 
 ## Why
 
-Zod separates sync and async parsing. If any refinement or transform in the schema chain is async, you must use `parseAsync()` or `safeParseAsync()`. The sync version throws `$ZodAsyncError` ("Encountered Promise during synchronous parse"); it does not skip the refinement. The same holds for `.validate()`, whose async form is `.validateAsync()`. Test the async path, because a happy-path test of another schema does not reach it.
+Zod separates sync and async parsing. If any refinement or transform in the schema chain is async, you must use `parseAsync()` or `safeParseAsync()`. The sync version throws `$ZodAsyncError` ("Encountered Promise during synchronous parse"); it does not skip the refinement. The same holds for `.validate()`, whose async form is `.validateAsync()`. A failed check does not stop the refinements after it, so without `abort: true` every malformed string costs a database query. Keep the unique constraint in the database too: two requests can pass the check at once. Test the async path, because a happy-path test of another schema does not reach it.

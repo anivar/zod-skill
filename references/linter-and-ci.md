@@ -109,17 +109,23 @@ for (const [name, schema] of Object.entries(schemas)) {
 name: Schema Snapshot Check
 on: [pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   schema-check:
     runs-on: ubuntu-latest
     steps:
       # Pin actions by commit sha; the comment names the release
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: npm ci
-      - run: npx tsx scripts/export-schemas.ts
+      # tsx is a devDependency; --no-install fails instead of fetching an unpinned version
+      - run: npx --no-install tsx scripts/export-schemas.ts
       - name: Check for schema drift
         run: |
           if git diff --exit-code snapshots/; then
@@ -136,7 +142,7 @@ jobs:
 1. Developer changes a schema
 2. CI runs `export-schemas.ts` and diffs against committed snapshots
 3. If diff exists, CI fails with the exact changes shown
-4. Developer reviews the diff, runs `npx tsx scripts/export-schemas.ts` locally, commits updated snapshots
+4. Developer reviews the diff, runs `npx --no-install tsx scripts/export-schemas.ts` locally, commits updated snapshots
 
 ## Unused Schema Detection
 
@@ -145,7 +151,8 @@ Find schemas that are defined but never imported.
 ### With knip
 
 ```bash
-npx knip --include exports
+npm install -D knip
+npx --no-install knip --include exports
 ```
 
 knip detects unused exports including schemas. Configure in `knip.json`:
@@ -167,11 +174,13 @@ Schema modules that import each other can fail at import time: a schema that rea
 ### With madge
 
 ```bash
+npm install -D madge
+
 # Find circular dependencies
-npx madge --circular --extensions ts src/
+npx --no-install madge --circular --extensions ts src/
 
 # Generate dependency graph
-npx madge --image graph.svg --extensions ts src/
+npx --no-install madge --image graph.svg --extensions ts src/
 ```
 
 ### CI Integration
@@ -179,7 +188,7 @@ npx madge --image graph.svg --extensions ts src/
 ```yaml
 # madge exits 1 when it finds a cycle, which fails the step
 - name: Check circular dependencies
-  run: npx madge --circular --extensions ts src/
+  run: npx --no-install madge --circular --extensions ts src/
 ```
 
 ## Custom ESLint Rule Messages

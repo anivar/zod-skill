@@ -10,7 +10,7 @@ AI agents often generate outdated Zod v3 patterns in Zod 4 projects — `z.strin
 
 ## This Solution
 
-30 rules with incorrect→correct code examples that teach agents Zod 4's actual API behavior, schema design patterns, error handling, architectural placement, observability, and TypeScript integration. Each rule targets a specific mistake and shows exactly how to fix it. The skill first tells the agent to establish which Zod a file uses, from the import specifier and the installed version; for a Zod 3 file, 27 Zod 3 rule files under `v3/rules/` give the Zod 3 form of each rule whose code differs, and `v3/references/zod-3.md` maps the rest.
+31 rules with incorrect→correct code examples that teach agents Zod 4's actual API behavior, schema design patterns, error handling, architectural placement, observability, and TypeScript integration. Each rule targets a specific mistake and shows exactly how to fix it. The skill first tells the agent to establish which Zod a file uses, from the import specifier and the installed version; for a Zod 3 file, 28 Zod 3 rule files under `v3/rules/` give the Zod 3 form of each rule whose code differs, and `v3/references/zod-3.md` maps the rest.
 
 ## Install
 
@@ -30,7 +30,7 @@ npx skills add https://github.com/anivar/zod-skill
 
 ## Baseline
 
-- zod ^4.6.0, checked against zod 4.6.7 and the zod.dev pages
+- zod ^4.6.6, checked against zod 4.6.7 and the zod.dev pages
 - zod ^3.25.0 for Zod 3 files, checked against zod 3.25.76 (the last Zod 3 release line) and the zod.dev migration guide
 - TypeScript ^5.5
 
@@ -46,12 +46,12 @@ compiles against zod 3.25.76, and every Zod 3 claim runs on it. Run the check wi
 
 ## What's Inside
 
-### 30 Rules Across 9 Categories
+### 31 Rules Across 9 Categories
 
 | Priority | Category | Rules | Impact |
 |----------|----------|-------|--------|
 | 1 | Parsing & Type Safety | 4 | CRITICAL/HIGH |
-| 2 | Schema Design | 5 | CRITICAL/HIGH |
+| 2 | Schema Design | 6 | CRITICAL/HIGH |
 | 3 | Architecture & Boundaries | 3 | CRITICAL/HIGH |
 | 4 | Refinements & Transforms | 3 | HIGH |
 | 5 | Error Handling | 3 | HIGH |
@@ -86,7 +86,7 @@ Each rule file contains:
 | `testing-api.md` | Jest and Vitest patterns for schema tests |
 | `testing-anti-patterns.md` | Testing mistakes with BAD/GOOD examples |
 
-### Zod 3: 27 Zod 3 rule files and 1 reference
+### Zod 3: 28 Zod 3 rule files and 1 reference
 
 | File | Covers |
 |------|--------|

@@ -38,7 +38,7 @@ const parseOptions = {
 app.post("/register", (req, res) => {
   const result = UserSchema.safeParse(req.body, parseOptions)
   if (!result.success) {
-    // In production, issues won't contain raw input values
+    // In production, issues carry no input values. Unknown and record key names still appear
     const flat = z.flattenError(result.error)
     res.status(400).json({ errors: flat.fieldErrors })
   }
@@ -48,3 +48,5 @@ app.post("/register", (req, res) => {
 ## Why
 
 Error issues are routinely logged, sent to error monitoring (Sentry, Datadog), and sometimes returned in API responses. Including raw input values in these flows violates data privacy principles and can expose sensitive user data.
+
+Input reaches an error in three ways even with `reportInput` off: `unrecognized_keys` names the unknown keys in `keys` and in its message, a record or map key appears in `path`, or in `key` when a map key is an object, and a custom message carries whatever you build it from, such as `issue.input` or the `message` of a caught `JSON.parse()` error. Escape such text before writing it to a line-based log.
